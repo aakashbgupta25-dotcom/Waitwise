@@ -1,0 +1,127 @@
+import base64
+from dataclasses import dataclass
+import hashlib
+import hmac
+import json
+import os
+import time
+from typing import Dict, Optional, Set
+from fastapi import Depends, Header, HTTPException
+
+AUTH_SECRET = os.getenv("CROWDGUARD_AUTH_SECRET", "crowdguard-dev-secret-change-in-prod").encode("utf-8")
+TOKEN_TTL_SECONDS = 60 * 60 * 12  # 12 hours
+
+ROLE_PERMISSIONS: Dict[str, Set[str]] = {
+    "admin": {"admin", "operator", "display"},
+    "operator": {"operator", "display"},
+    "display": {"display"},
+}
+
+
+@dataclass
+class AuthUser:
+    username: str
+    role: str
+    display_name: str
+
+
+def _hash_password(password: str, salt: str) -> str:
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 100_000)
+    return dk.hex()
+
+
+# Default staff accounts (passwords overridable via environment variables)
+_USERS_DB: Dict[str, dict] = {
+    "operator": {
+        "role": "operator",
+        "display_name": "Counter Operator",
+        "salt": "cg-op-salt",
+        "password_hash": _hash_password(os.getenv("CROWDGUARD_OPERATOR_PASS", "operator123"), "cg-op-salt"),
+    },
+    "admin": {
+        "role": "admin",
+        "display_name": "Branch Manager",
+        "salt": "cg-adm-salt",
+        "password_hash": _hash_password(os.getenv("CROWDGUARD_ADMIN_PASS", "admin123"), "cg-adm-salt"),
+    },
+    "display": {
+        "role": "display",
+        "display_name": "Lobby TV Display",
+        "salt": "cg-tv-salt",
+        "password_hash": _hash_password(os.getenv("CROWDGUARD_DISPLAY_PASS", "display123"), "cg-tv-salt"),
+    },
+}
+
+
+def authenticate_user(username: str, password: str) -> Optional[AuthUser]:
+    key = username.strip().lower()
+    rec = _USERS_DB.get(key)
+    if not rec:
+        return None
+    candidate = _hash_password(password, rec["salt"])
+    if not hmac.compare_digest(candidate, rec["password_hash"]):
+        return None
+    return AuthUser(username=key, role=rec["role"], display_name=rec["display_name"])
+
+
+def create_access_token(user: AuthUser) -> str:
+    payload = {
+        "sub": user.username,
+        "role": user.role,
+        "name": user.display_name,
+        "exp": int(time.time()) + TOKEN_TTL_SECONDS,
+    }
+    raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    b64 = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    sig = hmac.new(AUTH_SECRET, b64.encode("ascii"), hashlib.sha256).hexdigest()
+    return f"{b64}.{sig}"
+
+
+def verify_access_token(token: str) -> AuthUser:
+    try:
+        b64, sig = token.split(".", 1)
+    except ValueError:
+        raise HTTPException(status_code=401, detail="Invalid authentication token")
+
+    expected_sig = hmac.new(AUTH_SECRET, b64.encode("ascii"), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected_sig):
+        raise HTTPException(status_code=401, detail="Invalid authentication signature")
+
+    padding = "=" * (-len(b64) % 4)
+    try:
+        data = json.loads(base64.urlsafe_b64decode(b64 + padding).decode("utf-8"))
+    except Exception:
+        raise HTTPException(status_code=401, detail="Malformed authentication token")
+
+    if int(data.get("exp", 0)) < int(time.time()):
+        raise HTTPException(status_code=401, detail="Session expired. Please sign in again.")
+
+    return AuthUser(
+        username=str(data["sub"]),
+        role=str(data["role"]),
+        display_name=str(data.get("name", data["sub"])),
+    )
+
+
+def get_current_user(authorization: Optional[str] = Header(None)) -> AuthUser:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Authentication required")
+    token = authorization[len("Bearer "):].strip()
+    if not token:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    return verify_access_token(token)
+
+
+def require_role(*required_roles: str):
+    required = set(required_roles)
+
+    def _dependency(user: AuthUser = Depends(get_current_user)) -> AuthUser:
+        granted = ROLE_PERMISSIONS.get(user.role, set())
+        if not (granted & required):
+            raise HTTPException(
+                status_code=403,
+                detail=f"Role '{user.role}' does not have permission for this screen",
+            )
+        return user
+
+    return _dependency

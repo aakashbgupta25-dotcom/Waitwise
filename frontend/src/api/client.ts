@@ -1,0 +1,189 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type {
+  AuthUser,
+  CounterDetail,
+  CounterStatus,
+  DashboardData,
+  DisplayData,
+  ForecastData,
+  LoginResponse,
+  ServiceItem,
+  SimulationResult,
+  TokenDetail,
+} from '../types';
+
+const API_BASE = '/api';
+const AUTH_TOKEN_KEY = 'crowdguard_auth_token';
+
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setUnauthorizedHandler(fn: (() => void) | null) {
+  unauthorizedHandler = fn;
+}
+
+export function getStoredAuthToken(): string | null {
+  return localStorage.getItem(AUTH_TOKEN_KEY);
+}
+
+export function setStoredAuthToken(token: string | null) {
+  if (token) {
+    localStorage.setItem(AUTH_TOKEN_KEY, token);
+  } else {
+    localStorage.removeItem(AUTH_TOKEN_KEY);
+  }
+}
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  const token = getStoredAuthToken();
+  const res = await fetch(`${API_BASE}${path}`, {
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(options?.headers ?? {}),
+    },
+    ...options,
+  });
+
+  if (!res.ok) {
+    let detail = `Request failed (${res.status})`;
+    try {
+      const body = await res.json();
+      if (body?.detail) detail = String(body.detail);
+    } catch {
+      // ignore non-json
+    }
+    if (res.status === 401 && path !== '/auth/login') {
+      setStoredAuthToken(null);
+      unauthorizedHandler?.();
+    }
+    throw new ApiError(detail, res.status);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  getNetworkInfo: () => request<{ lan_ip: string | null }>('/network-info'),
+  login: (username: string, password: string) =>
+    request<LoginResponse>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }),
+  getMe: () => request<AuthUser>('/auth/me'),
+  getServices: () => request<ServiceItem[]>('/services'),
+  createService: (payload: { code: string; name: string; default_minutes: number }) =>
+    request<ServiceItem>('/services', { method: 'POST', body: JSON.stringify(payload) }),
+  updateService: (id: number, payload: { code?: string; name?: string; default_minutes?: number }) =>
+    request<ServiceItem>(`/services/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+
+  createToken: (payload: {
+    service_id: number;
+    priority?: boolean;
+    priority_reason?: string;
+    device_id?: string;
+    walk_in?: boolean;
+  }) => request<TokenDetail>('/tokens', { method: 'POST', body: JSON.stringify(payload) }),
+  getToken: (id: number | string) => request<TokenDetail>(`/tokens/${id}`),
+  cancelToken: (id: number | string) =>
+    request<TokenDetail>(`/tokens/${id}/cancel`, { method: 'POST' }),
+  reassignToken: (id: number | string, counter_id: number, reason: string) =>
+    request<TokenDetail>(`/tokens/${id}/reassign`, {
+      method: 'POST',
+      body: JSON.stringify({ counter_id, reason }),
+    }),
+  tokenAction: (id: number | string, action: 'recall' | 'start' | 'complete' | 'no-show') =>
+    request<TokenDetail>(`/tokens/${id}/${action}`, { method: 'POST' }),
+
+  getCounters: () => request<CounterDetail[]>('/counters'),
+  createCounter: (payload: {
+    name: string;
+    status: CounterStatus;
+    speed_factor: number;
+    service_ids: number[];
+  }) => request<CounterDetail>('/counters', { method: 'POST', body: JSON.stringify(payload) }),
+  patchCounter: (
+    id: number,
+    payload: {
+      name?: string;
+      status?: CounterStatus;
+      speed_factor?: number;
+      service_ids?: number[];
+    }
+  ) => request<CounterDetail>(`/counters/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+  callNext: (counterId: number) =>
+    request<{ token: TokenDetail | null; message: string }>(`/counters/${counterId}/next`, {
+      method: 'POST',
+    }),
+
+  getDashboard: () => request<DashboardData>('/dashboard'),
+  getForecast: () => request<ForecastData>('/forecast'),
+  runSimulation: (payload: { num_customers: number; arrival_pattern: string; seed: number }) =>
+    request<SimulationResult>('/simulate', { method: 'POST', body: JSON.stringify(payload) }),
+  getDisplay: () => request<DisplayData>('/display'),
+  resetDemo: () => request<{ status: string; message: string }>('/demo/reset', { method: 'POST' }),
+};
+
+export function usePolling<T>(fetcher: () => Promise<T>, intervalMs = 3000) {
+  const [data, setData] = useState<T | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [offline, setOffline] = useState(false);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const fetcherRef = useRef(fetcher);
+  fetcherRef.current = fetcher;
+
+  const refresh = useCallback(async () => {
+    try {
+      const result = await fetcherRef.current();
+      setData(result);
+      setError(null);
+      setOffline(false);
+      setLastUpdated(new Date());
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to reach server';
+      if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
+        setError(msg);
+      } else {
+        setOffline(true);
+        if (!data) setError(msg);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [data]);
+
+  useEffect(() => {
+    let active = true;
+    const run = async () => {
+      if (!active) return;
+      await refresh();
+    };
+    void run();
+    const id = window.setInterval(() => {
+      if (active) void refresh();
+    }, intervalMs);
+    return () => {
+      active = false;
+      window.clearInterval(id);
+    };
+  }, [intervalMs, refresh]);
+
+  return { data, loading, error, offline, lastUpdated, refresh, setData };
+}
+
+export function getOrCreateDeviceId(): string {
+  const key = 'crowdguard_device_id';
+  let existing = localStorage.getItem(key);
+  if (!existing) {
+    existing = `dev-${Math.random().toString(36).slice(2, 10)}-${Date.now().toString(36)}`;
+    localStorage.setItem(key, existing);
+  }
+  return existing;
+}

@@ -1,0 +1,250 @@
+from datetime import datetime
+from typing import List, Literal, Optional
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class ServiceBase(BaseModel):
+    code: str = Field(..., min_length=1, max_length=8)
+    name: str = Field(..., min_length=1, max_length=120)
+    default_minutes: int = Field(..., ge=1, le=120)
+
+
+class ServiceCreate(ServiceBase):
+    pass
+
+
+class ServiceUpdate(BaseModel):
+    code: Optional[str] = Field(None, min_length=1, max_length=8)
+    name: Optional[str] = Field(None, min_length=1, max_length=120)
+    default_minutes: Optional[int] = Field(None, ge=1, le=120)
+
+
+class ServiceOut(ServiceBase):
+    id: int
+    estimated_wait_minutes: Optional[float] = None
+    available: bool = True
+    waiting_count: int = 0
+    recommended_counter_name: Optional[str] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class CounterServiceBrief(BaseModel):
+    id: int
+    code: str
+    name: str
+    default_minutes: int
+
+
+class CounterCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=64)
+    status: Literal["open", "paused", "closed"] = "open"
+    speed_factor: float = Field(1.0, ge=0.5, le=3.0)
+    service_ids: List[int] = Field(default_factory=list)
+
+
+class CounterPatch(BaseModel):
+    name: Optional[str] = Field(None, min_length=1, max_length=64)
+    status: Optional[Literal["open", "paused", "closed"]] = None
+    speed_factor: Optional[float] = Field(None, ge=0.5, le=3.0)
+    service_ids: Optional[List[int]] = None
+
+
+class TokenBrief(BaseModel):
+    id: int
+    number: str
+    service_id: int
+    service_name: str
+    service_code: str
+    counter_id: Optional[int]
+    counter_name: Optional[str]
+    priority: bool
+    priority_reason: Optional[str] = None
+    status: str
+    wait_so_far_minutes: float = 0.0
+    over_30_min: bool = False
+    created_at: datetime
+    called_at: Optional[datetime] = None
+    started_at: Optional[datetime] = None
+
+
+class CounterDetailOut(BaseModel):
+    id: int
+    name: str
+    status: str
+    speed_factor: float
+    services: List[CounterServiceBrief]
+    current_token: Optional[TokenBrief] = None
+    waiting_tokens: List[TokenBrief] = Field(default_factory=list)
+    queue_length: int = 0
+    estimated_wait_minutes: float = 0.0
+    served_today: int = 0
+
+
+class TokenCreate(BaseModel):
+    service_id: int
+    priority: bool = False
+    priority_reason: Optional[str] = None
+    device_id: Optional[str] = None
+    walk_in: bool = False
+
+
+class TokenEventOut(BaseModel):
+    id: int
+    type: str
+    reason: Optional[str] = None
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class EligibleCounterOption(BaseModel):
+    counter_id: int
+    counter_name: str
+    estimated_wait_minutes: float
+    queue_length: int
+    services_count: int
+
+
+class TokenOut(BaseModel):
+    id: int
+    number: str
+    service_id: int
+    service_name: str
+    service_code: str
+    counter_id: Optional[int]
+    counter_name: Optional[str]
+    priority: bool
+    priority_reason: Optional[str] = None
+    status: str
+    position: int
+    ahead_count: int
+    estimated_wait_minutes: int
+    recommendation_reason: Optional[str] = None
+    over_30_min: bool = False
+    near_turn: bool = False
+    eligible_counters: List[EligibleCounterOption] = Field(default_factory=list)
+    existing_token_reused: bool = False
+    created_at: datetime
+    called_at: Optional[datetime] = None
+    started_at: Optional[datetime] = None
+    completed_at: Optional[datetime] = None
+    events: List[TokenEventOut] = Field(default_factory=list)
+
+
+class ReassignRequest(BaseModel):
+    counter_id: int
+    reason: str = Field(..., min_length=2, max_length=240)
+
+
+class AlertOut(BaseModel):
+    id: str
+    severity: Literal["warning", "danger", "info"]
+    title: str
+    description: str
+
+
+class TimeSeriesPoint(BaseModel):
+    label: str
+    queue_length: int
+    served_count: int = 0
+
+
+class DashboardOut(BaseModel):
+    branch_name: str
+    crowd_level: Literal["Low", "Medium", "High"]
+    waiting_total: int
+    serving_total: int
+    called_total: int
+    avg_wait_minutes: float
+    avg_wait_delta: float
+    max_wait_minutes: float
+    served_today: int
+    served_last_hour: int
+    counters: List[CounterDetailOut]
+    alerts: List[AlertOut]
+    queue_series: List[TimeSeriesPoint]
+    recent_events: List[dict]
+    updated_at: datetime
+
+
+class ForecastHourOut(BaseModel):
+    hour_label: str
+    expected_arrivals: int
+    historical_avg: float
+    crowd_level: Literal["Low", "Medium", "High"]
+
+
+class ForecastActualVsAvgPoint(BaseModel):
+    hour_label: str
+    historical_avg: float
+    today_actual: Optional[int] = None
+
+
+class ForecastOut(BaseModel):
+    simulated: bool = True
+    disclaimer: str
+    current_crowd_level: Literal["Low", "Medium", "High"]
+    today_ratio: float
+    next_4_hours: List[ForecastHourOut]
+    today_vs_average: List[ForecastActualVsAvgPoint]
+    suggestion: str
+
+
+class SimulationRequest(BaseModel):
+    num_customers: int = Field(120, ge=20, le=500)
+    arrival_pattern: Literal["steady", "morning_rush", "lunch_spike", "two_peaks"] = "morning_rush"
+    seed: int = Field(42, ge=0, le=999999)
+
+
+class PolicyMetricsOut(BaseModel):
+    policy_key: str
+    policy_name: str
+    avg_wait_minutes: float
+    max_wait_minutes: float
+    pct_within_15_min: float
+    counter_utilisation_pct: float
+    incompatible_assignments: int
+
+
+class SimulationSeriesOut(BaseModel):
+    labels: List[str]
+    shortest_queue: List[int]
+    shared_fcfs: List[int]
+    crowdguard: List[int]
+
+
+class SimulationOut(BaseModel):
+    num_customers: int
+    arrival_pattern: str
+    seed: int
+    metrics: List[PolicyMetricsOut]
+    queue_length_over_time: SimulationSeriesOut
+    summary: str
+
+
+class DisplayOut(BaseModel):
+    branch_name: str
+    crowd_level: Literal["Low", "Medium", "High"]
+    now_calling: Optional[TokenBrief] = None
+    calling_list: List[TokenBrief] = Field(default_factory=list)
+    counters: List[CounterDetailOut] = Field(default_factory=list)
+    updated_at: datetime
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(..., min_length=1, max_length=64)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class AuthUserOut(BaseModel):
+    username: str
+    role: Literal["operator", "admin", "display"]
+    display_name: str
+    allowed_roles: List[str]
+
+
+class LoginResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user: AuthUserOut
