@@ -11,8 +11,7 @@ import type {
   SimulationResult,
   TokenDetail,
 } from '../types';
-
-const API_BASE = '/api';
+const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api';
 const AUTH_TOKEN_KEY = 'crowdguard_auth_token';
 
 let unauthorizedHandler: (() => void) | null = null;

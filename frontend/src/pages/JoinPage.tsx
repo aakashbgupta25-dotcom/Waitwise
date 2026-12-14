@@ -17,6 +17,7 @@ import type { ToastMessage } from '../components/Toast';
 import { LanguageSwitcher, useLanguage } from '../context/LanguageContext';
 import { STRINGS } from '../i18n/en';
 import type { CrowdLevel, ServiceItem, TokenDetail } from '../types';
+import { unlockAudio } from '../utils/sound';
 
 function serviceIcon(code: string) {
   switch (code) {
@@ -88,6 +89,7 @@ export function JoinPage({
 
   const handleGetToken = async () => {
     if (!selectedServiceId || submitting) return;
+    unlockAudio();
     setSubmitting(true);
     try {
       const deviceId = getOrCreateDeviceId();

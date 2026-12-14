@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowRight, Maximize2, Minimize2, Volume2, VolumeX } from 'lucide-react';
+import { ArrowRight, Maximize2, Megaphone, Minimize2, Volume2, VolumeX } from 'lucide-react';
 import { api, usePolling } from '../api/client';
 import { AdminLayout } from '../components/AdminLayout';
 import { CrowdBadge } from '../components/CrowdBadge';
@@ -8,11 +8,12 @@ import { QrCodeBox } from '../components/QrCodeBox';
 import { STRINGS } from '../i18n/en';
 import type { DisplayData } from '../types';
 import { useJoinUrl } from '../utils/joinUrl';
-import { playChime } from '../utils/sound';
+import { announceToken, stopAnnouncements, unlockAudio } from '../utils/sound';
 
 export function DisplayPage() {
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [fullscreenTv, setFullscreenTv] = useState(false);
+  const [callingFlash, setCallingFlash] = useState(false);
   const [nowClock, setNowClock] = useState(() => new Date());
   const lastCallKeyRef = useRef<string | null>(null);
 
@@ -24,19 +25,42 @@ export function DisplayPage() {
     return () => window.clearInterval(t);
   }, []);
 
-  // Chime on each new call
+  // Unlock browser audio on first pointer interaction on the TV page
+  useEffect(() => {
+    const handleUnlock = () => unlockAudio();
+    window.addEventListener('pointerdown', handleUnlock, { once: true });
+    return () => window.removeEventListener('pointerdown', handleUnlock);
+  }, []);
+
+  // Chime + Voice Callout whenever a new token is called or recalled
   useEffect(() => {
     const hero = data?.now_calling;
     if (!hero) return;
     const callKey = `${hero.id}-${hero.called_at ?? ''}`;
-    if (lastCallKeyRef.current !== null && lastCallKeyRef.current !== callKey && soundEnabled) {
-      playChime(true);
+    if (lastCallKeyRef.current !== null && lastCallKeyRef.current !== callKey) {
+      setCallingFlash(true);
+      const timer = window.setTimeout(() => setCallingFlash(false), 4000);
+      if (soundEnabled) {
+        announceToken(hero.number, hero.counter_name ?? 'Counter');
+      }
+      lastCallKeyRef.current = callKey;
+      return () => window.clearTimeout(timer);
     }
     lastCallKeyRef.current = callKey;
   }, [data?.now_calling, soundEnabled]);
 
   const { joinUrl } = useJoinUrl();
   const hero = data?.now_calling;
+
+  const handleCallAgain = () => {
+    unlockAudio();
+    if (!soundEnabled) setSoundEnabled(true);
+    if (hero) {
+      announceToken(hero.number, hero.counter_name ?? 'Counter');
+    } else {
+      announceToken('D-014', 'C3');
+    }
+  };
 
   const board = (
     <div
@@ -58,14 +82,19 @@ export function DisplayPage() {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           {data && <CrowdBadge level={data.crowd_level} dark />}
           <button
             type="button"
             onClick={() => {
+              unlockAudio();
               const next = !soundEnabled;
               setSoundEnabled(next);
-              if (next) playChime(false);
+              if (!next) {
+                stopAnnouncements();
+              } else if (hero) {
+                announceToken(hero.number, hero.counter_name ?? 'Counter');
+              }
             }}
             className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-700 bg-slate-900 px-3.5 text-sm font-medium text-slate-200 hover:bg-slate-800"
           >
@@ -74,7 +103,15 @@ export function DisplayPage() {
             ) : (
               <VolumeX className="h-4 w-4 text-slate-400" aria-hidden="true" />
             )}
-            {soundEnabled ? 'Chime on' : 'Muted'}
+            {soundEnabled ? 'Voice on' : 'Muted'}
+          </button>
+          <button
+            type="button"
+            onClick={handleCallAgain}
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-blue-500/40 bg-[#1D4ED8]/25 px-3.5 text-sm font-semibold text-blue-200 hover:bg-[#1D4ED8]/40"
+          >
+            <Megaphone className="h-4 w-4 text-blue-300" aria-hidden="true" />
+            Announce
           </button>
           <button
             type="button"
@@ -102,8 +139,20 @@ export function DisplayPage() {
       <OfflineBanner offline={offline} lastUpdated={lastUpdated} />
 
       {/* Main NOW CALLING Hero */}
-      <section className="my-4 flex flex-1 flex-col items-center justify-center rounded-2xl border border-slate-800 bg-gradient-to-br from-slate-900 to-[#0F1B33] p-6 text-center shadow-2xl">
-        <span className="rounded-full bg-[#1D4ED8]/25 px-4 py-1.5 text-sm font-bold uppercase tracking-[0.2em] text-blue-300">
+      <section
+        className={`my-4 flex flex-1 flex-col items-center justify-center rounded-2xl border p-6 text-center shadow-2xl transition-colors ${
+          callingFlash
+            ? 'border-blue-400 bg-gradient-to-br from-[#1D4ED8]/40 to-[#0F1B33]'
+            : 'border-slate-800 bg-gradient-to-br from-slate-900 to-[#0F1B33]'
+        }`}
+      >
+        <span
+          className={`rounded-full px-4 py-1.5 text-sm font-bold uppercase tracking-[0.2em] ${
+            callingFlash
+              ? 'animate-your-turn bg-[#1D4ED8] text-white'
+              : 'bg-[#1D4ED8]/25 text-blue-300'
+          }`}
+        >
           {STRINGS.display.nowCalling}
         </span>
 
@@ -112,7 +161,10 @@ export function DisplayPage() {
             <span className="text-5xl font-extrabold leading-none tracking-tight tabular-nums text-white sm:text-8xl lg:text-[112px]">
               {hero.number}
             </span>
-            <ArrowRight className="h-8 w-8 rotate-90 text-blue-400 sm:h-10 sm:w-10 sm:rotate-0 lg:h-14 lg:w-14" aria-hidden="true" />
+            <ArrowRight
+              className="h-8 w-8 rotate-90 text-blue-400 sm:h-10 sm:w-10 sm:rotate-0 lg:h-14 lg:w-14"
+              aria-hidden="true"
+            />
             <span className="text-4xl font-extrabold leading-none tracking-tight text-blue-300 sm:text-6xl lg:text-[84px]">
               {hero.counter_name}
             </span>

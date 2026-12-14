@@ -12,6 +12,8 @@ import {
   Clock,
   HelpCircle,
   Loader2,
+  Volume2,
+  VolumeX,
   XCircle,
 } from 'lucide-react';
 import { api, usePolling } from '../api/client';
@@ -21,7 +23,7 @@ import type { ToastMessage } from '../components/Toast';
 import { LanguageSwitcher, useLanguage } from '../context/LanguageContext';
 import { STRINGS } from '../i18n/en';
 import type { TokenDetail, TokenStatus } from '../types';
-import { playChime, triggerVibration } from '../utils/sound';
+import { playChime, playMessageRingtone, triggerVibration, unlockAudio } from '../utils/sound';
 
 function stepIndexForStatus(status: TokenStatus): number {
   switch (status) {
@@ -52,12 +54,25 @@ export function TokenStatusPage({
   const [showCounterPicker, setShowCounterPicker] = useState(false);
   const [showTimeline, setShowTimeline] = useState(false);
   const [switching, setSwitching] = useState(false);
+  const [ringtoneMuted, setRingtoneMuted] = useState(false);
+  const [audioUnlocked, setAudioUnlocked] = useState(false);
   const [notifPermission, setNotifPermission] = useState<NotificationPermission>(
     typeof Notification !== 'undefined' ? Notification.permission : 'denied'
   );
 
   const prevStatusRef = useRef<string | null>(null);
+  const prevCalledAtRef = useRef<string | null>(null);
   const prevNearTurnRef = useRef<boolean>(false);
+
+  // Unlock mobile browser audio on any touch/click so ringtone plays reliably when called
+  useEffect(() => {
+    const handleUnlock = () => {
+      unlockAudio();
+      setAudioUnlocked(true);
+    };
+    window.addEventListener('pointerdown', handleUnlock, { once: true });
+    return () => window.removeEventListener('pointerdown', handleUnlock);
+  }, []);
 
   const fetchToken = useCallback(() => {
     if (!id) throw new Error('Missing token ID');
@@ -80,9 +95,15 @@ export function TokenStatusPage({
       }
     }
 
-    if (token.status === 'called' && prevStatusRef.current !== 'called') {
-      playChime(true);
-      triggerVibration([300, 120, 300]);
+    const isNewlyCalled =
+      token.status === 'called' &&
+      (prevStatusRef.current !== 'called' ||
+        (token.called_at !== null && token.called_at !== prevCalledAtRef.current));
+
+    if (isNewlyCalled) {
+      setRingtoneMuted(false);
+      playMessageRingtone();
+      triggerVibration([350, 150, 350, 150, 500]);
       if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
         new Notification(`${token.number} — ${t.token.yourTurnTitle}`, {
           body: t.token.yourTurnSubtitle(token.counter_name ?? 'Counter'),
@@ -101,8 +122,19 @@ export function TokenStatusPage({
     }
 
     prevStatusRef.current = token.status;
+    prevCalledAtRef.current = token.called_at;
     prevNearTurnRef.current = token.near_turn;
   }, [token, t]);
+
+  // Repeat phone message ringtone & vibration every 3.5s while status === 'called' unless muted
+  useEffect(() => {
+    if (token?.status !== 'called' || ringtoneMuted) return;
+    const interval = window.setInterval(() => {
+      playMessageRingtone();
+      triggerVibration([300, 140, 300]);
+    }, 3500);
+    return () => window.clearInterval(interval);
+  }, [token?.status, ringtoneMuted]);
 
   const requestNotifications = async () => {
     if (typeof Notification === 'undefined') return;
@@ -206,6 +238,29 @@ export function TokenStatusPage({
           <p className="mt-2 text-2xl font-bold text-blue-100">
             {t.token.yourTurnSubtitle(token.counter_name ?? 'Counter')}
           </p>
+
+          <div className="mt-6 flex justify-center">
+            <button
+              type="button"
+              onClick={() => {
+                unlockAudio();
+                setRingtoneMuted((m) => !m);
+              }}
+              className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border border-white/30 bg-white/15 px-5 text-sm font-semibold text-white hover:bg-white/25"
+            >
+              {ringtoneMuted ? (
+                <>
+                  <Volume2 className="h-4 w-4" aria-hidden="true" />
+                  Replay alert tone
+                </>
+              ) : (
+                <>
+                  <VolumeX className="h-4 w-4" aria-hidden="true" />
+                  Stop ringtone
+                </>
+              )}
+            </button>
+          </div>
         </div>
 
         <p className="text-xs text-blue-100">
@@ -442,16 +497,38 @@ export function TokenStatusPage({
           </section>
         )}
 
-        {/* Browser notification opt-in */}
-        {token.status === 'waiting' && notifPermission === 'default' && (
-          <button
-            type="button"
-            onClick={requestNotifications}
-            className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-[#E2E8F0] bg-white px-4 py-2.5 text-sm font-medium text-[#0F172A] card-shadow hover:bg-[#F8FAFC]"
-          >
-            <Bell className="h-4 w-4 text-[#1D4ED8]" aria-hidden="true" />
-            {t.token.enableAlerts}
-          </button>
+        {/* Phone Ringtone Readiness + Browser notification opt-in */}
+        {token.status === 'waiting' && (
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <button
+              type="button"
+              onClick={() => {
+                unlockAudio();
+                setAudioUnlocked(true);
+                playMessageRingtone();
+                triggerVibration([150]);
+              }}
+              className={`flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-medium card-shadow ${
+                audioUnlocked
+                  ? 'border-[#15803D]/30 bg-[#DCFCE7]/50 text-[#15803D]'
+                  : 'border-[#1D4ED8]/30 bg-[#DBEAFE] text-[#1D4ED8]'
+              }`}
+            >
+              <Volume2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+              {audioUnlocked ? 'Ringtone ready (test)' : 'Tap to enable phone ringtone'}
+            </button>
+
+            {notifPermission === 'default' && (
+              <button
+                type="button"
+                onClick={requestNotifications}
+                className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl border border-[#E2E8F0] bg-white px-4 py-2.5 text-sm font-medium text-[#0F172A] card-shadow hover:bg-[#F8FAFC]"
+              >
+                <Bell className="h-4 w-4 text-[#1D4ED8]" aria-hidden="true" />
+                {t.token.enableAlerts}
+              </button>
+            )}
+          </div>
         )}
 
         {/* Cancel or Rejoin */}
