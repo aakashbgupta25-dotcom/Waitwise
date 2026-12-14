@@ -65,7 +65,7 @@ export function AdminSimulationPage({
             pointRadius: 2,
           },
           {
-            label: 'CrowdGuard AI',
+            label: 'WaitWise',
             data: s.crowdguard,
             borderColor: '#1D4ED8',
             backgroundColor: 'rgba(29, 78, 216, 0.14)',

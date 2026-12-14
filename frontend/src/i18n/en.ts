@@ -1,6 +1,6 @@
 export const STRINGS = {
-  appName: 'CrowdGuard AI',
-  brandShort: 'CrowdGuard',
+  appName: 'WaitWise',
+  brandShort: 'WaitWise',
   tagline: 'Less Waiting. Smarter Queues.',
   branchName: 'Civic Central Branch',
   crowdNow: 'Crowd now',
@@ -95,7 +95,7 @@ export const STRINGS = {
     forecastSimulatedBanner: 'Forecast based on simulated data',
     forecastSubtitle: 'Expected arrivals for the next 4 hours and today’s pace vs usual average.',
     simulationTitle: 'Queue Policy Simulation',
-    simulationSubtitle: 'Compare baseline queueing strategies against CrowdGuard AI on identical arrivals and service times.',
+    simulationSubtitle: 'Compare baseline queueing strategies against WaitWise on identical arrivals and service times.',
   },
   display: {
     nowCalling: 'NOW CALLING',

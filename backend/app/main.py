@@ -73,7 +73,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="CrowdGuard AI API", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="WaitWise API", version="1.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,

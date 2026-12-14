@@ -2,8 +2,8 @@ export type LangCode = 'en' | 'hi' | 'mr';
 
 export const TRANSLATIONS = {
   en: {
-    appName: 'CrowdGuard AI',
-    brandShort: 'CrowdGuard',
+    appName: 'WaitWise',
+    brandShort: 'WaitWise',
     tagline: 'Less Waiting. Smarter Queues.',
     branchName: 'Civic Central Branch',
     crowdNow: 'Crowd now',
@@ -65,8 +65,8 @@ export const TRANSLATIONS = {
     },
   },
   hi: {
-    appName: 'CrowdGuard AI',
-    brandShort: 'CrowdGuard',
+    appName: 'WaitWise',
+    brandShort: 'WaitWise',
     tagline: 'कम इंतज़ार। स्मार्ट कतारें।',
     branchName: 'सिविक सेंट्रल शाखा',
     crowdNow: 'भीड़ का स्तर',
@@ -128,8 +128,8 @@ export const TRANSLATIONS = {
     },
   },
   mr: {
-    appName: 'CrowdGuard AI',
-    brandShort: 'CrowdGuard',
+    appName: 'WaitWise',
+    brandShort: 'WaitWise',
     tagline: 'कमी प्रतीक्षा. स्मार्ट रांगा.',
     branchName: 'सिव्हिक सेंट्रल शाखा',
     crowdNow: 'सध्याची गर्दी',

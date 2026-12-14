@@ -58,7 +58,7 @@ export function AdminLayout({
       <header className="sticky top-0 z-30 flex items-center justify-between border-b border-[#E2E8F0] bg-white/95 px-4 py-3 backdrop-blur lg:hidden">
         <Link to="/" className="flex items-center gap-2.5">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#1D4ED8] text-xs font-bold text-white">
-            CG
+            WW
           </div>
           <div>
             <div className="text-sm font-bold leading-tight text-[#0F172A]">{STRINGS.appName}</div>
@@ -96,7 +96,7 @@ export function AdminLayout({
         <div className="flex items-center justify-between border-b border-[#E2E8F0] px-5 py-4">
           <Link to="/" className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#1D4ED8] text-white font-bold">
-              CG
+              WW
             </div>
             <div>
               <div className="text-sm font-bold leading-tight text-[#0F172A]">

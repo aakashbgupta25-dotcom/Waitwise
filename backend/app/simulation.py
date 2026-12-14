@@ -223,7 +223,7 @@ def _simulate_policy(
     names = {
         "shortest_queue": "Shortest Visible Queue",
         "shared_fcfs": "Shared FCFS Queue",
-        "crowdguard": "CrowdGuard AI",
+        "crowdguard": "WaitWise",
     }
 
     series = [queue_samples.get(sp, 0) for sp in sample_points]
@@ -288,7 +288,7 @@ def run_simulation(db: Session, req: SimulationRequest) -> SimulationOut:
 
     summary = (
         f"Across {req.num_customers} simulated customers ({req.arrival_pattern.replace('_', ' ')}), "
-        f"CrowdGuard AI {short_phrase} {fcfs_phrase} "
+        f"WaitWise {short_phrase} {fcfs_phrase} "
         f"Incompatible assignments: {m_cg.incompatible_assignments}."
     )
 

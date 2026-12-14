@@ -1,4 +1,4 @@
-# CrowdGuard AI
+# WaitWise
 
 **Less Waiting. Smarter Queues.**
 
@@ -36,7 +36,7 @@ Vite proxies `/api/*` to `http://127.0.0.1:8000`.
   - `/operator` — Counter Operator Console (`N` call next, `S` start, `C` complete, `R` recall)
   - `/display` — Public TV Display Board (dark theme, chime, QR code, Fullscreen toggle)
   - `/admin/forecast` — Hourly Crowd Forecast (simulated data)
-  - `/admin/simulation` — Baseline vs CrowdGuard AI Comparison
+  - `/admin/simulation` — Baseline vs WaitWise Comparison
   - `/admin/settings` — Counters & Services Configuration
 
 ### Demo Credentials

@@ -606,7 +606,7 @@ export function OperatorPage({
           <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
             <h3 className="text-lg font-bold text-[#0F172A]">Issue Walk-in Token</h3>
             <p className="mt-1 text-xs text-[#475569]">
-              For visitors without a smartphone. CrowdGuard assigns the optimal counter automatically.
+              For visitors without a smartphone. WaitWise assigns the optimal counter automatically.
             </p>
             <div className="mt-4 space-y-4">
               <div>

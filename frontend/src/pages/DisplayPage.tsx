@@ -74,7 +74,7 @@ export function DisplayPage() {
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
         <div className="flex items-center gap-4">
           <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#1D4ED8] text-lg font-extrabold text-white">
-            CG
+            WW
           </div>
           <div>
             <h1 className="text-2xl font-bold tracking-tight">{STRINGS.appName}</h1>
