@@ -11,6 +11,7 @@ import {
   Share2,
   Smartphone,
 } from 'lucide-react';
+import { BrandLogo } from '../components/BrandLogo';
 import { QrCodeBox } from '../components/QrCodeBox';
 import { useAuth } from '../context/AuthContext';
 import { LanguageSwitcher, useLanguage } from '../context/LanguageContext';
@@ -82,10 +83,15 @@ export function PortalPage() {
                 </span>
               )}
             </div>
-            <h1 className="mt-3 text-2xl font-extrabold tracking-tight text-[#0F172A] sm:text-3xl">
-              {t.appName}
-            </h1>
-            <p className="mt-1 text-sm text-[#475569] sm:text-base">{t.tagline}</p>
+            <div className="mt-3 flex items-center gap-3">
+              <BrandLogo size={48} />
+              <div>
+                <h1 className="text-2xl font-extrabold tracking-tight text-[#0F172A] sm:text-3xl">
+                  {t.appName}
+                </h1>
+                <p className="text-sm text-[#475569] sm:text-base">{t.tagline}</p>
+              </div>
+            </div>
           </div>
 
           <div className="flex flex-col gap-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">

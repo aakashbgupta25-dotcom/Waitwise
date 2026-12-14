@@ -11,6 +11,7 @@ import {
   UserCog,
 } from 'lucide-react';
 import { api, getOrCreateDeviceId, usePolling } from '../api/client';
+import { BrandLogo } from '../components/BrandLogo';
 import { CrowdBadge } from '../components/CrowdBadge';
 import { OfflineBanner } from '../components/OfflineBanner';
 import type { ToastMessage } from '../components/Toast';
@@ -117,12 +118,15 @@ export function JoinPage({
       <div className="mx-auto max-w-md px-4 pt-4 sm:pt-6">
         {/* Header */}
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] pb-4">
-          <div>
-            <Link to="/" className="text-lg font-extrabold tracking-tight text-[#0F172A]">
-              {t.brandShort}
-            </Link>
-            <p className="text-xs font-medium text-[#475569]">{t.branchName}</p>
-          </div>
+          <Link to="/" className="flex items-center gap-2.5">
+            <BrandLogo size={36} />
+            <div>
+              <span className="block text-lg font-extrabold leading-tight tracking-tight text-[#0F172A]">
+                {t.brandShort}
+              </span>
+              <p className="text-xs font-medium text-[#475569]">{t.branchName}</p>
+            </div>
+          </Link>
           <div className="flex items-center gap-2">
             <LanguageSwitcher />
             <CrowdBadge level={crowdLevel} />

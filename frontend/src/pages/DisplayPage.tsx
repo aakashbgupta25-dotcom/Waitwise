@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowRight, Maximize2, Megaphone, Minimize2, Volume2, VolumeX } from 'lucide-react';
 import { api, usePolling } from '../api/client';
 import { AdminLayout } from '../components/AdminLayout';
+import { BrandLogo } from '../components/BrandLogo';
 import { CrowdBadge } from '../components/CrowdBadge';
 import { OfflineBanner } from '../components/OfflineBanner';
 import { QrCodeBox } from '../components/QrCodeBox';
@@ -73,9 +74,7 @@ export function DisplayPage() {
       {/* Top Header */}
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
         <div className="flex items-center gap-4">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#1D4ED8] text-lg font-extrabold text-white">
-            WW
-          </div>
+          <BrandLogo size={46} />
           <div>
             <h1 className="text-2xl font-bold tracking-tight">{STRINGS.appName}</h1>
             <p className="text-sm text-slate-400">{data?.branch_name ?? STRINGS.branchName}</p>

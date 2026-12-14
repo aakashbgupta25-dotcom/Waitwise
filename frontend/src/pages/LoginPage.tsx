@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Eye, EyeOff, Loader2, Lock } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff, Loader2 } from 'lucide-react';
+import { BrandLogo } from '../components/BrandLogo';
 import type { ToastMessage } from '../components/Toast';
 import { useAuth } from '../context/AuthContext';
 import { STRINGS } from '../i18n/en';
@@ -68,9 +69,7 @@ export function LoginPage({
 
         <div className="mt-4 rounded-xl border border-[#E2E8F0] bg-white p-6 card-shadow sm:p-8">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#1D4ED8] text-white">
-              <Lock className="h-5 w-5" aria-hidden="true" />
-            </div>
+            <BrandLogo size={46} />
             <div>
               <h1 className="text-xl font-bold text-[#0F172A]">Operations Portal Sign In</h1>
               <p className="text-xs text-[#475569]">
