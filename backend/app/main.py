@@ -16,6 +16,7 @@ from .auth import (
 )
 from .database import Base, SessionLocal, engine, get_db
 from .forecast import compute_forecast
+from .heatmap import build_heatmap
 from .models import Counter, CounterService, Event, Service, Token, utcnow
 from .queue_logic import (
     calculate_counter_wait,
@@ -42,6 +43,7 @@ from .schemas import (
     DisplayOut,
     EligibleCounterOption,
     ForecastOut,
+    HeatmapOut,
     LoginRequest,
     LoginResponse,
     ReassignRequest,
@@ -830,6 +832,14 @@ def get_dashboard(
         recent_events=recent_events,
         updated_at=now,
     )
+
+
+@app.get("/heatmap", response_model=HeatmapOut)
+def get_heatmap(
+    db: Session = Depends(get_db),
+    _: AuthUser = Depends(require_role("operator", "admin")),
+):
+    return build_heatmap(db)
 
 
 @app.get("/forecast", response_model=ForecastOut)

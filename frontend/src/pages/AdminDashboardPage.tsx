@@ -17,6 +17,7 @@ import { AdminLayout } from '../components/AdminLayout';
 import { ChartCanvas } from '../components/ChartCanvas';
 import { CrowdBadge } from '../components/CrowdBadge';
 import { OfflineBanner } from '../components/OfflineBanner';
+import { QueueHeatmap } from '../components/QueueHeatmap';
 import { CounterStatusChip, TokenStatusChip } from '../components/StatusChip';
 import type { ToastMessage } from '../components/Toast';
 import { STRINGS } from '../i18n/en';
@@ -30,6 +31,7 @@ export function AdminDashboardPage({
   const [resetting, setResetting] = useState(false);
   const [togglingCounterId, setTogglingCounterId] = useState<number | null>(null);
   const [tokenQuery, setTokenQuery] = useState('');
+  const [heatmapTick, setHeatmapTick] = useState(0);
 
   const fetchDashboard = useCallback(() => api.getDashboard(), []);
   const { data, loading, offline, lastUpdated, refresh } = usePolling<DashboardData>(
@@ -43,6 +45,7 @@ export function AdminDashboardPage({
       await api.resetDemo();
       onToast('Demo branch data reset', 'success');
       await refresh();
+      setHeatmapTick((n) => n + 1);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Reset failed', 'error');
     } finally {
@@ -62,6 +65,7 @@ export function AdminDashboardPage({
         'info'
       );
       await refresh();
+      setHeatmapTick((n) => n + 1);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Unable to update counter', 'error');
     } finally {
@@ -212,6 +216,9 @@ export function AdminDashboardPage({
                   sub={`${data.served_last_hour} in the last hour`}
                 />
               </div>
+
+              {/* Live Queue Heatmap */}
+              <QueueHeatmap refreshTrigger={heatmapTick} />
 
               {/* Token Quick Lookup & Service Breakdown */}
               <div className="grid gap-4 lg:grid-cols-12">

@@ -50,7 +50,7 @@ export function DisplayPage() {
     lastCallKeyRef.current = callKey;
   }, [data?.now_calling, soundEnabled]);
 
-  const { joinUrl } = useJoinUrl();
+  const { joinUrl, mode, setMode } = useJoinUrl();
   const hero = data?.now_calling;
 
   const handleCallAgain = () => {
@@ -224,9 +224,29 @@ export function DisplayPage() {
 
         {/* QR Code Box */}
         <div className="flex items-center justify-between gap-4 rounded-xl border border-slate-800 bg-slate-900 p-4 lg:col-span-3">
-          <div>
+          <div className="min-w-0">
             <p className="text-base font-bold text-white">{STRINGS.display.scanToJoin}</p>
             <p className="mt-1 text-xs text-slate-400">{STRINGS.display.privacyNote}</p>
+            <div className="mt-2 inline-flex rounded-md border border-slate-700 bg-slate-950 p-0.5 text-[10px] font-semibold">
+              <button
+                type="button"
+                onClick={() => setMode('lan')}
+                className={`rounded px-2 py-0.5 ${
+                  mode === 'lan' ? 'bg-[#1D4ED8] text-white' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                LAN
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('public')}
+                className={`rounded px-2 py-0.5 ${
+                  mode === 'public' ? 'bg-[#1D4ED8] text-white' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Public
+              </button>
+            </div>
           </div>
           <QrCodeBox url={joinUrl} size={96} dark />
         </div>

@@ -6,6 +6,7 @@ import type {
   DashboardData,
   DisplayData,
   ForecastData,
+  HeatmapData,
   LoginResponse,
   ServiceItem,
   SimulationResult,
@@ -123,6 +124,7 @@ export const api = {
     }),
 
   getDashboard: () => request<DashboardData>('/dashboard'),
+  getHeatmap: () => request<HeatmapData>('/heatmap'),
   getForecast: () => request<ForecastData>('/forecast'),
   runSimulation: (payload: { num_customers: number; arrival_pattern: string; seed: number }) =>
     request<SimulationResult>('/simulate', { method: 'POST', body: JSON.stringify(payload) }),

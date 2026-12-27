@@ -248,3 +248,32 @@ class LoginResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     user: AuthUserOut
+
+
+HeatmapLoadCategory = Literal["Idle", "Low Load", "Medium Load", "High Load", "Unavailable"]
+
+
+class HeatmapThresholds(BaseModel):
+    low_max: int
+    medium_max: int
+    wait_scale_minutes: int
+    queue_scale_tokens: int
+
+
+class HeatmapCounterOut(BaseModel):
+    counter_id: int
+    counter_name: str
+    status: str
+    is_available: bool
+    has_active_token: bool
+    waiting_count: int
+    estimated_wait_minutes: float
+    load_score: int
+    load_category: HeatmapLoadCategory
+    supported_services: List[CounterServiceBrief] = Field(default_factory=list)
+
+
+class HeatmapOut(BaseModel):
+    counters: List[HeatmapCounterOut] = Field(default_factory=list)
+    thresholds: HeatmapThresholds
+    updated_at: datetime

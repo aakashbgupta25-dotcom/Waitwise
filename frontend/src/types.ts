@@ -195,3 +195,36 @@ export interface LoginResponse {
   token_type: string;
   user: AuthUser;
 }
+
+export type HeatmapLoadCategory =
+  | 'Idle'
+  | 'Low Load'
+  | 'Medium Load'
+  | 'High Load'
+  | 'Unavailable';
+
+export interface HeatmapThresholds {
+  low_max: number;
+  medium_max: number;
+  wait_scale_minutes: number;
+  queue_scale_tokens: number;
+}
+
+export interface HeatmapCounter {
+  counter_id: number;
+  counter_name: string;
+  status: CounterStatus;
+  is_available: boolean;
+  has_active_token: boolean;
+  waiting_count: number;
+  estimated_wait_minutes: number;
+  load_score: number;
+  load_category: HeatmapLoadCategory;
+  supported_services: CounterServiceBrief[];
+}
+
+export interface HeatmapData {
+  counters: HeatmapCounter[];
+  thresholds: HeatmapThresholds;
+  updated_at: string;
+}
