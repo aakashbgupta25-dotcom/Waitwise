@@ -60,6 +60,7 @@ class Token(Base):
     called_at = Column(DateTime, nullable=True)
     started_at = Column(DateTime, nullable=True)
     completed_at = Column(DateTime, nullable=True)
+    predicted_wait_minutes = Column(Float, nullable=True)
 
     service = relationship("Service", back_populates="tokens")
     counter = relationship("Counter", back_populates="tokens")

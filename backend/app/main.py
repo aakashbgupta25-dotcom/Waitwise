@@ -4,6 +4,7 @@ import socket
 from typing import List
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session, joinedload
 
 from .auth import (
@@ -18,6 +19,7 @@ from .database import Base, SessionLocal, engine, get_db
 from .forecast import compute_forecast
 from .heatmap import build_heatmap
 from .models import Counter, CounterService, Event, Service, Token, utcnow
+from .prediction import build_prediction_overview, predict_token_wait
 from .queue_logic import (
     calculate_counter_wait,
     call_next_for_counter,
@@ -46,6 +48,8 @@ from .schemas import (
     HeatmapOut,
     LoginRequest,
     LoginResponse,
+    PredictionOut,
+    PredictionOverviewOut,
     ReassignRequest,
     ServiceCreate,
     ServiceOut,
@@ -64,9 +68,19 @@ from .simulation import run_simulation
 BRANCH_NAME = "Civic Central Branch"
 
 
+def _ensure_schema_columns():
+    inspector = inspect(engine)
+    if "tokens" in inspector.get_table_names():
+        cols = {c["name"] for c in inspector.get_columns("tokens")}
+        if "predicted_wait_minutes" not in cols:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE tokens ADD COLUMN predicted_wait_minutes FLOAT"))
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
+    _ensure_schema_columns()
     db = SessionLocal()
     try:
         seed_database(db, with_demo_activity=True)
@@ -395,6 +409,11 @@ def create_token(req: TokenCreate, db: Session = Depends(get_db)):
         )
         db.add(token)
         db.flush()
+
+        # Store initial prediction snapshot once at creation (not on polling)
+        initial_pred = predict_token_wait(db, token, now=now)
+        if initial_pred.estimated_wait_minutes is not None:
+            token.predicted_wait_minutes = float(initial_pred.estimated_wait_minutes)
 
         origin = "Help desk walk-in" if req.walk_in else "Customer joined queue"
         prio_text = f" (Priority: {req.priority_reason or 'eligible'})" if req.priority else ""
@@ -840,6 +859,27 @@ def get_heatmap(
     _: AuthUser = Depends(require_role("operator", "admin")),
 ):
     return build_heatmap(db)
+
+
+@app.get("/predictions/overview", response_model=PredictionOverviewOut)
+def get_prediction_overview(
+    db: Session = Depends(get_db),
+    _: AuthUser = Depends(require_role("admin")),
+):
+    return build_prediction_overview(db)
+
+
+@app.get("/predictions/{token_id}", response_model=PredictionOut)
+def get_token_prediction(token_id: str, db: Session = Depends(get_db)):
+    query = db.query(Token).options(joinedload(Token.service), joinedload(Token.counter))
+    token = None
+    if token_id.isdigit():
+        token = query.filter(Token.id == int(token_id)).first()
+    if token is None:
+        token = query.filter(Token.number == token_id.strip().upper()).first()
+    if not token:
+        raise HTTPException(status_code=404, detail="Token not found")
+    return predict_token_wait(db, token)
 
 
 @app.get("/forecast", response_model=ForecastOut)

@@ -277,3 +277,74 @@ class HeatmapOut(BaseModel):
     counters: List[HeatmapCounterOut] = Field(default_factory=list)
     thresholds: HeatmapThresholds
     updated_at: datetime
+
+
+PredictionConfidence = Literal["High", "Medium", "Low"]
+
+
+class PredictionOut(BaseModel):
+    token_id: int
+    token_number: str
+    service_name: str
+    assigned_counter: Optional[str] = None
+    status: str
+    queue_position: int
+    people_ahead: int
+    compatible_counters: List[str] = Field(default_factory=list)
+    estimated_wait_minutes: Optional[int] = None
+    estimated_wait_min: Optional[int] = None
+    estimated_wait_max: Optional[int] = None
+    confidence: PredictionConfidence
+    prediction_method: str
+    historical_sample_count: int = 0
+    available: bool = True
+    last_updated: datetime
+    explanation: str
+
+
+class PredictionServiceSummary(BaseModel):
+    service_id: int
+    service_code: str
+    service_name: str
+    active_waiting_count: int
+    avg_predicted_wait_minutes: float
+    max_predicted_wait_minutes: int
+    historical_sample_count: int
+    using_historical_avg: bool
+
+
+class PredictionCounterWorkload(BaseModel):
+    counter_id: int
+    counter_name: str
+    status: str
+    waiting_count: int
+    estimated_wait_minutes: float
+
+
+class PredictionComparisonItem(BaseModel):
+    token_number: str
+    service_name: str
+    predicted_wait_minutes: float
+    actual_wait_minutes: float
+    abs_error_minutes: float
+
+
+class PredictionAccuracyOut(BaseModel):
+    evaluated_count: int
+    min_samples_required: int
+    has_sufficient_data: bool
+    mae_minutes: Optional[float] = None
+    avg_predicted_minutes: Optional[float] = None
+    avg_actual_minutes: Optional[float] = None
+    recent_comparisons: List[PredictionComparisonItem] = Field(default_factory=list)
+    method_note: str
+
+
+class PredictionOverviewOut(BaseModel):
+    active_tokens_count: int
+    waiting_tokens_count: int
+    avg_predicted_wait_minutes: Optional[float] = None
+    longest_wait_services: List[PredictionServiceSummary] = Field(default_factory=list)
+    high_workload_counters: List[PredictionCounterWorkload] = Field(default_factory=list)
+    accuracy: PredictionAccuracyOut
+    updated_at: datetime

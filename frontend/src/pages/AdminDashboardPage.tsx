@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { api, usePolling } from '../api/client';
 import { AdminLayout } from '../components/AdminLayout';
+import { AdminPredictionOverview } from '../components/AdminPredictionOverview';
 import { ChartCanvas } from '../components/ChartCanvas';
 import { CrowdBadge } from '../components/CrowdBadge';
 import { OfflineBanner } from '../components/OfflineBanner';
@@ -219,6 +220,9 @@ export function AdminDashboardPage({
 
               {/* Live Queue Heatmap */}
               <QueueHeatmap refreshTrigger={heatmapTick} />
+
+              {/* Smart Wait Time Prediction Overview */}
+              <AdminPredictionOverview refreshTrigger={heatmapTick} />
 
               {/* Token Quick Lookup & Service Breakdown */}
               <div className="grid gap-4 lg:grid-cols-12">

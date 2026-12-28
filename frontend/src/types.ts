@@ -228,3 +228,73 @@ export interface HeatmapData {
   thresholds: HeatmapThresholds;
   updated_at: string;
 }
+
+export type PredictionConfidence = 'High' | 'Medium' | 'Low';
+
+export interface WaitTimePrediction {
+  token_id: number;
+  token_number: string;
+  service_name: string;
+  assigned_counter: string | null;
+  status: TokenStatus;
+  queue_position: number;
+  people_ahead: number;
+  compatible_counters: string[];
+  estimated_wait_minutes: number | null;
+  estimated_wait_min: number | null;
+  estimated_wait_max: number | null;
+  confidence: PredictionConfidence;
+  prediction_method: string;
+  historical_sample_count: number;
+  available: boolean;
+  last_updated: string;
+  explanation: string;
+}
+
+export interface PredictionServiceSummary {
+  service_id: number;
+  service_code: string;
+  service_name: string;
+  active_waiting_count: number;
+  avg_predicted_wait_minutes: number;
+  max_predicted_wait_minutes: number;
+  historical_sample_count: number;
+  using_historical_avg: boolean;
+}
+
+export interface PredictionCounterWorkload {
+  counter_id: number;
+  counter_name: string;
+  status: CounterStatus;
+  waiting_count: number;
+  estimated_wait_minutes: number;
+}
+
+export interface PredictionComparisonItem {
+  token_number: string;
+  service_name: string;
+  predicted_wait_minutes: number;
+  actual_wait_minutes: number;
+  abs_error_minutes: number;
+}
+
+export interface PredictionAccuracy {
+  evaluated_count: number;
+  min_samples_required: number;
+  has_sufficient_data: boolean;
+  mae_minutes: number | null;
+  avg_predicted_minutes: number | null;
+  avg_actual_minutes: number | null;
+  recent_comparisons: PredictionComparisonItem[];
+  method_note: string;
+}
+
+export interface PredictionOverview {
+  active_tokens_count: number;
+  waiting_tokens_count: number;
+  avg_predicted_wait_minutes: number | null;
+  longest_wait_services: PredictionServiceSummary[];
+  high_workload_counters: PredictionCounterWorkload[];
+  accuracy: PredictionAccuracy;
+  updated_at: string;
+}

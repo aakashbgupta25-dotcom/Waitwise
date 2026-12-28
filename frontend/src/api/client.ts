@@ -8,9 +8,11 @@ import type {
   ForecastData,
   HeatmapData,
   LoginResponse,
+  PredictionOverview,
   ServiceItem,
   SimulationResult,
   TokenDetail,
+  WaitTimePrediction,
 } from '../types';
 const rawApiBase = (import.meta.env.VITE_API_BASE_URL || '/api').trim();
 const API_BASE = rawApiBase.replace(/\/+$/, '') || '/api';
@@ -125,6 +127,9 @@ export const api = {
 
   getDashboard: () => request<DashboardData>('/dashboard'),
   getHeatmap: () => request<HeatmapData>('/heatmap'),
+  getPrediction: (tokenId: number | string) =>
+    request<WaitTimePrediction>(`/predictions/${tokenId}`),
+  getPredictionOverview: () => request<PredictionOverview>('/predictions/overview'),
   getForecast: () => request<ForecastData>('/forecast'),
   runSimulation: (payload: { num_customers: number; arrival_pattern: string; seed: number }) =>
     request<SimulationResult>('/simulate', { method: 'POST', body: JSON.stringify(payload) }),
