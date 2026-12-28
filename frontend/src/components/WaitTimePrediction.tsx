@@ -100,13 +100,29 @@ export function WaitTimePrediction({
         <span
           title="Data quality indicator based on historical and live-queue availability"
           className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
-            CONFIDENCE_STYLES[prediction.confidence]
+            CONFIDENCE_STYLES[prediction.confidence] ?? CONFIDENCE_STYLES.Low
           }`}
         >
           <ShieldCheck className="h-3 w-3" aria-hidden="true" />
           Data confidence: {prediction.confidence}
         </span>
       </div>
+
+      {error && (
+        <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-[#B91C1C]/30 bg-[#FEE2E2]/40 px-3 py-1.5 text-xs text-[#B91C1C]">
+          <span className="inline-flex items-center gap-1.5 font-medium">
+            <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            Refresh failed: {error}
+          </span>
+          <button
+            type="button"
+            onClick={() => void loadPrediction()}
+            className="font-semibold underline"
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       {!prediction.available || prediction.estimated_wait_minutes === null ? (
         <div className="mt-3 rounded-lg border border-[#B45309]/30 bg-[#FEF3C7]/60 p-3 text-sm text-[#B45309]">
