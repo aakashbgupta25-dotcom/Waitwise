@@ -6,10 +6,16 @@ import json
 import os
 import time
 from typing import Dict, Optional, Set
-from fastapi import Depends, Header, HTTPException
+from fastapi import Depends, HTTPException, Security
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 AUTH_SECRET = os.getenv("CROWDGUARD_AUTH_SECRET", "crowdguard-dev-secret-change-in-prod").encode("utf-8")
 TOKEN_TTL_SECONDS = 60 * 60 * 12  # 12 hours
+
+bearer_scheme = HTTPBearer(
+    auto_error=False,
+    description="Enter the access_token returned by POST /auth/login",
+)
 
 ROLE_PERMISSIONS: Dict[str, Set[str]] = {
     "admin": {"admin", "operator", "display"},
@@ -78,23 +84,28 @@ def create_access_token(user: AuthUser) -> str:
 
 
 def verify_access_token(token: str) -> AuthUser:
+    auth_headers = {"WWW-Authenticate": "Bearer"}
     try:
         b64, sig = token.split(".", 1)
     except ValueError:
-        raise HTTPException(status_code=401, detail="Invalid authentication token")
+        raise HTTPException(status_code=401, detail="Invalid authentication token", headers=auth_headers)
 
     expected_sig = hmac.new(AUTH_SECRET, b64.encode("ascii"), hashlib.sha256).hexdigest()
     if not hmac.compare_digest(sig, expected_sig):
-        raise HTTPException(status_code=401, detail="Invalid authentication signature")
+        raise HTTPException(status_code=401, detail="Invalid authentication signature", headers=auth_headers)
 
     padding = "=" * (-len(b64) % 4)
     try:
         data = json.loads(base64.urlsafe_b64decode(b64 + padding).decode("utf-8"))
     except Exception:
-        raise HTTPException(status_code=401, detail="Malformed authentication token")
+        raise HTTPException(status_code=401, detail="Malformed authentication token", headers=auth_headers)
 
     if int(data.get("exp", 0)) < int(time.time()):
-        raise HTTPException(status_code=401, detail="Session expired. Please sign in again.")
+        raise HTTPException(
+            status_code=401,
+            detail="Session expired. Please sign in again.",
+            headers=auth_headers,
+        )
 
     return AuthUser(
         username=str(data["sub"]),
@@ -103,13 +114,20 @@ def verify_access_token(token: str) -> AuthUser:
     )
 
 
-def get_current_user(authorization: Optional[str] = Header(None)) -> AuthUser:
-    if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Authentication required")
-    token = authorization[len("Bearer "):].strip()
-    if not token:
-        raise HTTPException(status_code=401, detail="Authentication required")
-    return verify_access_token(token)
+def get_current_user(
+    credentials: Optional[HTTPAuthorizationCredentials] = Security(bearer_scheme),
+) -> AuthUser:
+    if (
+        credentials is None
+        or credentials.scheme.lower() != "bearer"
+        or not credentials.credentials.strip()
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return verify_access_token(credentials.credentials.strip())
 
 
 def require_role(*required_roles: str):
