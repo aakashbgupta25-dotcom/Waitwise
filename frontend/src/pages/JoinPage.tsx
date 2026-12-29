@@ -10,7 +10,7 @@ import {
   Ticket,
   UserCog,
 } from 'lucide-react';
-import { api, getOrCreateDeviceId, usePolling } from '../api/client';
+import { api, getOrCreateDeviceId, setCustomerAccessToken, usePolling } from '../api/client';
 import { BrandLogo } from '../components/BrandLogo';
 import { CrowdBadge } from '../components/CrowdBadge';
 import { OfflineBanner } from '../components/OfflineBanner';
@@ -101,6 +101,7 @@ export function JoinPage({
         device_id: deviceId,
       });
       localStorage.setItem('crowdguard_active_token_id', String(token.id));
+      setCustomerAccessToken(token.id, token.customer_access_token);
       if (token.existing_token_reused) {
         onToast(t.join.activeTokenFound, 'info');
       }

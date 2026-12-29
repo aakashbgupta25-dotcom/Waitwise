@@ -9,15 +9,42 @@ import type {
   HeatmapData,
   LoginResponse,
   NoShowSettings,
+  NotificationAnalytics,
+  NotificationItem,
+  NotificationListResponse,
   PredictionOverview,
   ServiceItem,
   SimulationResult,
   TokenDetail,
+  VapidPublicKeyResponse,
   WaitTimePrediction,
 } from '../types';
 const rawApiBase = (import.meta.env.VITE_API_BASE_URL || '/api').trim();
 const API_BASE = rawApiBase.replace(/\/+$/, '') || '/api';
 const AUTH_TOKEN_KEY = 'crowdguard_auth_token';
+const CUSTOMER_ACCESS_PREFIX = 'waitwise_token_access_';
+
+export function getCustomerAccessToken(tokenId: number | string): string | null {
+  try {
+    return localStorage.getItem(`${CUSTOMER_ACCESS_PREFIX}${tokenId}`);
+  } catch {
+    return null;
+  }
+}
+
+export function setCustomerAccessToken(tokenId: number | string, accessToken: string | null | undefined) {
+  if (!accessToken) return;
+  try {
+    localStorage.setItem(`${CUSTOMER_ACCESS_PREFIX}${tokenId}`, accessToken);
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function customerHeaders(tokenId: number | string): Record<string, string> {
+  const ct = getCustomerAccessToken(tokenId);
+  return ct ? { 'X-Customer-Token': ct } : {};
+}
 
 let unauthorizedHandler: (() => void) | null = null;
 
@@ -142,6 +169,39 @@ export const api = {
       body: JSON.stringify({ grace_period_seconds }),
     }),
   resetDemo: () => request<{ status: string; message: string }>('/demo/reset', { method: 'POST' }),
+
+  getVapidPublicKey: () => request<VapidPublicKeyResponse>('/notifications/vapid-public-key'),
+  getNotifications: (tokenId: number | string) =>
+    request<NotificationListResponse>(`/notifications/${tokenId}`, {
+      headers: customerHeaders(tokenId),
+    }),
+  markNotificationRead: (notificationId: number, tokenId: number | string) =>
+    request<NotificationItem>(`/notifications/${notificationId}/read`, {
+      method: 'PATCH',
+      headers: customerHeaders(tokenId),
+    }),
+  markAllNotificationsRead: (tokenId: number | string) =>
+    request<{ token_id: number; marked_read: number }>(`/notifications/read-all/${tokenId}`, {
+      method: 'POST',
+      headers: customerHeaders(tokenId),
+    }),
+  subscribePushNotifications: (payload: {
+    token_id: number;
+    endpoint: string;
+    keys: { p256dh: string; auth: string };
+  }) =>
+    request<{ subscribed: boolean; token_id: number }>('/notifications/subscribe', {
+      method: 'POST',
+      headers: customerHeaders(payload.token_id),
+      body: JSON.stringify(payload),
+    }),
+  unsubscribePushNotifications: (tokenId: number, endpoint?: string) =>
+    request<{ unsubscribed: boolean; deactivated: number }>('/notifications/subscribe', {
+      method: 'DELETE',
+      headers: customerHeaders(tokenId),
+      body: JSON.stringify({ token_id: tokenId, endpoint }),
+    }),
+  getNotificationAnalytics: () => request<NotificationAnalytics>('/notifications/analytics'),
 };
 
 export function usePolling<T>(fetcher: () => Promise<T>, intervalMs = 3000) {

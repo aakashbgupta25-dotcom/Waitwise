@@ -288,6 +288,7 @@ def handle_counter_status_change(
         for token in waiting_tokens:
             rec = recommend_counter(db, token.service_id, exclude_counter_id=counter.id, now=now)
             if rec:
+                old_cid = token.counter_id
                 token.counter_id = rec.counter.id
                 token.recommendation_reason = f"Moved from {counter.name} ({new_status}): {rec.reason}"
                 db.add(
@@ -298,6 +299,11 @@ def handle_counter_status_change(
                         created_at=now,
                     )
                 )
+                try:
+                    from .notifications import notify_counter_changed
+                    notify_counter_changed(db, token, old_cid, rec.counter.id, rec.counter.name, now=now)
+                except Exception:
+                    pass
             else:
                 token.counter_id = None
                 token.recommendation_reason = "Waiting for an eligible counter to open"
@@ -328,6 +334,7 @@ def handle_counter_status_change(
             for token in unassigned:
                 rec = recommend_counter(db, token.service_id, now=now)
                 if rec:
+                    old_cid = token.counter_id
                     token.counter_id = rec.counter.id
                     token.recommendation_reason = f"Assigned to {rec.counter.name}: {rec.reason}"
                     db.add(
@@ -338,6 +345,11 @@ def handle_counter_status_change(
                             created_at=now,
                         )
                     )
+                    try:
+                        from .notifications import notify_counter_changed
+                        notify_counter_changed(db, token, old_cid, rec.counter.id, rec.counter.name, now=now)
+                    except Exception:
+                        pass
                     reassigned_count += 1
             db.flush()
 
@@ -396,6 +408,13 @@ def call_next_for_counter(db: Session, counter_id: int, now: Optional[datetime] 
         )
         db.commit()
         db.refresh(next_token)
+        try:
+            from .notifications import evaluate_queue_notifications, notify_token_called
+            notify_token_called(db, next_token, counter.name, grace_seconds, now=now)
+            evaluate_queue_notifications(db, counter_id=counter.id, now=now)
+            db.commit()
+        except Exception:
+            pass
         return next_token
 
 

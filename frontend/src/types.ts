@@ -88,6 +88,7 @@ export interface TokenDetail {
   over_30_min: boolean;
   near_turn: boolean;
   eligible_counters: EligibleCounterOption[];
+  customer_access_token?: string | null;
   existing_token_reused: boolean;
   created_at: string;
   called_at: string | null;
@@ -311,4 +312,35 @@ export interface NoShowSettings {
   grace_period_seconds: number;
   min_seconds: number;
   max_seconds: number;
+}
+
+export interface NotificationItem {
+  id: number;
+  token_id: number;
+  event_type: string;
+  title: string;
+  message: string;
+  is_read: boolean;
+  push_status: string;
+  created_at: string;
+}
+
+export interface NotificationListResponse {
+  token_id: number;
+  unread_count: number;
+  notifications: NotificationItem[];
+}
+
+export interface VapidPublicKeyResponse {
+  configured: boolean;
+  public_key: string | null;
+}
+
+export interface NotificationAnalytics {
+  total_notifications: number;
+  unread_notifications: number;
+  push_sent_count: number;
+  push_failed_count: number;
+  active_subscriptions_count: number;
+  by_event_type: Record<string, number>;
 }

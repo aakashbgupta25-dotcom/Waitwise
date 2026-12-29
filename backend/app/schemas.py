@@ -137,6 +137,7 @@ class TokenOut(BaseModel):
     no_show_at: Optional[datetime] = None
     no_show_reason: Optional[str] = None
     remaining_seconds: Optional[int] = None
+    customer_access_token: Optional[str] = None
     events: List[TokenEventOut] = Field(default_factory=list)
 
 
@@ -366,3 +367,47 @@ class NoShowSettingsOut(BaseModel):
 
 class NoShowSettingsPatch(BaseModel):
     grace_period_seconds: int = Field(..., ge=15, le=600)
+
+
+class NotificationOut(BaseModel):
+    id: int
+    token_id: int
+    event_type: str
+    title: str
+    message: str
+    is_read: bool
+    push_status: str
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class NotificationListOut(BaseModel):
+    token_id: int
+    unread_count: int
+    notifications: List[NotificationOut] = Field(default_factory=list)
+
+
+class PushSubscriptionKeys(BaseModel):
+    p256dh: Optional[str] = None
+    auth: Optional[str] = None
+
+
+class PushSubscriptionCreate(BaseModel):
+    token_id: int
+    endpoint: str = Field(..., min_length=8, max_length=2000)
+    keys: Optional[PushSubscriptionKeys] = None
+
+
+class PushSubscriptionDelete(BaseModel):
+    token_id: int
+    endpoint: Optional[str] = None
+
+
+class NotificationAnalyticsOut(BaseModel):
+    total_notifications: int
+    unread_notifications: int
+    push_sent_count: int
+    push_failed_count: int
+    active_subscriptions_count: int
+    by_event_type: dict[str, int] = Field(default_factory=dict)

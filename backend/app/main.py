@@ -2,9 +2,10 @@ import asyncio
 from contextlib import asynccontextmanager
 from datetime import timedelta
 import socket
-from typing import List
-from fastapi import Depends, FastAPI, HTTPException
+from typing import List, Optional
+from fastapi import Depends, FastAPI, Header, HTTPException, Security
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session, joinedload
 
@@ -12,14 +13,18 @@ from .auth import (
     ROLE_PERMISSIONS,
     AuthUser,
     authenticate_user,
+    bearer_scheme,
     create_access_token,
+    create_customer_access_token,
     get_current_user,
     require_role,
+    verify_access_token,
+    verify_customer_access_token,
 )
 from .database import Base, SessionLocal, engine, get_db
 from .forecast import compute_forecast
 from .heatmap import build_heatmap
-from .models import Counter, CounterService, Event, Service, Token, utcnow
+from .models import Counter, CounterService, Event, Notification, PushSubscription, Service, Token, utcnow
 from .no_show import (
     MAX_GRACE_SECONDS,
     MIN_GRACE_SECONDS,
@@ -27,6 +32,17 @@ from .no_show import (
     get_grace_period_seconds,
     process_expired_no_shows,
     set_grace_period_seconds,
+)
+from .notifications import (
+    VAPID_PUBLIC_KEY,
+    build_notification_analytics,
+    evaluate_queue_notifications,
+    is_vapid_configured,
+    notify_counter_changed,
+    notify_no_show_expired,
+    notify_service_completed,
+    notify_service_started,
+    notify_token_created,
 )
 from .prediction import build_prediction_overview, predict_token_wait
 from .queue_logic import (
@@ -59,8 +75,13 @@ from .schemas import (
     LoginResponse,
     NoShowSettingsOut,
     NoShowSettingsPatch,
+    NotificationAnalyticsOut,
+    NotificationListOut,
+    NotificationOut,
     PredictionOut,
     PredictionOverviewOut,
+    PushSubscriptionCreate,
+    PushSubscriptionDelete,
     ReassignRequest,
     ServiceCreate,
     ServiceOut,
@@ -92,6 +113,8 @@ def _ensure_schema_columns():
                 conn.execute(text("ALTER TABLE tokens ADD COLUMN no_show_at DATETIME"))
             if "no_show_reason" not in cols:
                 conn.execute(text("ALTER TABLE tokens ADD COLUMN no_show_reason VARCHAR(160)"))
+            if "last_notified_wait_minutes" not in cols:
+                conn.execute(text("ALTER TABLE tokens ADD COLUMN last_notified_wait_minutes FLOAT"))
 
 
 async def _no_show_expiry_loop():
@@ -167,7 +190,13 @@ def _token_to_brief(token: Token, now=None) -> TokenBrief:
     )
 
 
-def _build_token_out(db: Session, token: Token, reused: bool = False, now=None) -> TokenOut:
+def _build_token_out(
+    db: Session,
+    token: Token,
+    reused: bool = False,
+    now=None,
+    include_customer_token: bool = False,
+) -> TokenOut:
     now = now or utcnow()
     # Ensure relationships are loaded
     token = (
@@ -219,6 +248,7 @@ def _build_token_out(db: Session, token: Token, reused: bool = False, now=None) 
         no_show_at=token.no_show_at,
         no_show_reason=token.no_show_reason,
         remaining_seconds=compute_remaining_seconds(token, now=now),
+        customer_access_token=create_customer_access_token(token.id) if include_customer_token else None,
         events=[TokenEventOut.model_validate(e) for e in events_sorted],
     )
 
@@ -436,7 +466,7 @@ def create_token(req: TokenCreate, db: Session = Depends(get_db)):
                 .first()
             )
             if existing:
-                return _build_token_out(db, existing, reused=True, now=now)
+                return _build_token_out(db, existing, reused=True, now=now, include_customer_token=True)
 
         rec = recommend_counter(db, req.service_id, now=now)
         if not rec:
@@ -477,7 +507,13 @@ def create_token(req: TokenCreate, db: Session = Depends(get_db)):
         )
         db.commit()
         db.refresh(token)
-        return _build_token_out(db, token, reused=False, now=now)
+        try:
+            notify_token_created(db, token, svc, now=now)
+            evaluate_queue_notifications(db, counter_id=token.counter_id, service_id=token.service_id, now=now)
+            db.commit()
+        except Exception:
+            pass
+        return _build_token_out(db, token, reused=False, now=now, include_customer_token=True)
 
 
 @app.get("/tokens/{token_id}", response_model=TokenOut)
@@ -502,6 +538,11 @@ def cancel_token(token_id: int, db: Session = Depends(get_db)):
         token.completed_at = now
         db.add(Event(token_id=token.id, type="cancelled", reason="Cancelled by customer", created_at=now))
         db.commit()
+        try:
+            evaluate_queue_notifications(db, counter_id=token.counter_id, service_id=token.service_id, now=now)
+            db.commit()
+        except Exception:
+            pass
         return _build_token_out(db, token, now=now)
 
 
@@ -532,6 +573,7 @@ def reassign_token(token_id: int, req: ReassignRequest, db: Session = Depends(ge
                 detail=f"Counter {target.name} does not support this service",
             )
 
+        old_counter_id = token.counter_id
         old_name = token.counter.name if token.counter else "Unassigned"
         token.counter_id = target.id
         token.recommendation_reason = f"Reassigned to {target.name}: {req.reason.strip()}"
@@ -544,6 +586,14 @@ def reassign_token(token_id: int, req: ReassignRequest, db: Session = Depends(ge
             )
         )
         db.commit()
+        try:
+            notify_counter_changed(db, token, old_counter_id, target.id, target.name, now=now)
+            if old_counter_id is not None:
+                evaluate_queue_notifications(db, counter_id=old_counter_id, now=now)
+            evaluate_queue_notifications(db, counter_id=target.id, now=now)
+            db.commit()
+        except Exception:
+            pass
         return _build_token_out(db, token, now=now)
 
 
@@ -660,6 +710,11 @@ def patch_counter(
             handle_counter_status_change(db, ctr, old_status, req.status, now=now)
 
         db.commit()
+        try:
+            evaluate_queue_notifications(db, counter_id=ctr.id, now=now)
+            db.commit()
+        except Exception:
+            pass
         ctr = (
             db.query(Counter)
             .options(joinedload(Counter.service_links).joinedload(CounterService.service))
@@ -748,6 +803,18 @@ def token_operator_action(
             db.add(Event(token_id=token.id, type="no_show", reason=f"Manual no-show at {cname}", created_at=now))
 
         db.commit()
+        try:
+            if normalized == "start":
+                notify_service_started(db, token, cname, now=now)
+            elif normalized == "complete":
+                notify_service_completed(db, token, now=now)
+                evaluate_queue_notifications(db, counter_id=token.counter_id, now=now)
+            elif normalized == "no-show":
+                notify_no_show_expired(db, token, now=now)
+                evaluate_queue_notifications(db, counter_id=token.counter_id, now=now)
+            db.commit()
+        except Exception:
+            pass
         return _build_token_out(db, token, now=now)
 
 
@@ -1039,3 +1106,161 @@ def reset_demo(
     with queue_lock:
         seed_database(db, with_demo_activity=True, force_reset=True)
     return {"status": "reset", "message": "Demo data reset to initial branch setup"}
+
+
+def _authorize_token_notifications(
+    token_id: int,
+    x_customer_token: Optional[str],
+    credentials: Optional[HTTPAuthorizationCredentials],
+) -> None:
+    if credentials and credentials.scheme.lower() == "bearer" and credentials.credentials.strip():
+        user = verify_access_token(credentials.credentials.strip())
+        if user.role in ("admin", "operator"):
+            return
+    if x_customer_token and x_customer_token.strip():
+        verify_customer_access_token(x_customer_token.strip(), expected_token_id=token_id)
+        return
+    raise HTTPException(
+        status_code=403,
+        detail="Customer notification credential required for this token",
+    )
+
+
+@app.get("/notifications/vapid-public-key")
+def get_vapid_public_key():
+    return {
+        "configured": is_vapid_configured(),
+        "public_key": VAPID_PUBLIC_KEY if is_vapid_configured() else None,
+    }
+
+
+@app.get("/notifications/analytics", response_model=NotificationAnalyticsOut)
+def get_notification_analytics(
+    db: Session = Depends(get_db),
+    _: AuthUser = Depends(require_role("admin")),
+):
+    return build_notification_analytics(db)
+
+
+@app.get("/notifications/{token_id}", response_model=NotificationListOut)
+def get_token_notifications(
+    token_id: int,
+    x_customer_token: Optional[str] = Header(default=None, alias="X-Customer-Token"),
+    credentials: Optional[HTTPAuthorizationCredentials] = Security(bearer_scheme),
+    db: Session = Depends(get_db),
+):
+    token = db.query(Token).filter(Token.id == token_id).first()
+    if not token:
+        raise HTTPException(status_code=404, detail="Token not found")
+    _authorize_token_notifications(token_id, x_customer_token, credentials)
+    items = (
+        db.query(Notification)
+        .filter(Notification.token_id == token_id)
+        .order_by(Notification.created_at.desc(), Notification.id.desc())
+        .all()
+    )
+    unread_count = sum(1 for item in items if not item.is_read)
+    return NotificationListOut(
+        token_id=token_id,
+        unread_count=unread_count,
+        notifications=[NotificationOut.model_validate(item) for item in items],
+    )
+
+
+@app.patch("/notifications/{notification_id}/read", response_model=NotificationOut)
+def mark_notification_read(
+    notification_id: int,
+    x_customer_token: Optional[str] = Header(default=None, alias="X-Customer-Token"),
+    credentials: Optional[HTTPAuthorizationCredentials] = Security(bearer_scheme),
+    db: Session = Depends(get_db),
+):
+    notif = db.query(Notification).filter(Notification.id == notification_id).first()
+    if not notif:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    _authorize_token_notifications(notif.token_id, x_customer_token, credentials)
+    if not notif.is_read:
+        notif.is_read = True
+        db.commit()
+        db.refresh(notif)
+    return NotificationOut.model_validate(notif)
+
+
+@app.post("/notifications/read-all/{token_id}")
+def mark_all_notifications_read(
+    token_id: int,
+    x_customer_token: Optional[str] = Header(default=None, alias="X-Customer-Token"),
+    credentials: Optional[HTTPAuthorizationCredentials] = Security(bearer_scheme),
+    db: Session = Depends(get_db),
+):
+    token = db.query(Token).filter(Token.id == token_id).first()
+    if not token:
+        raise HTTPException(status_code=404, detail="Token not found")
+    _authorize_token_notifications(token_id, x_customer_token, credentials)
+    updated = (
+        db.query(Notification)
+        .filter(Notification.token_id == token_id, Notification.is_read == False)  # noqa: E712
+        .update({"is_read": True}, synchronize_session=False)
+    )
+    db.commit()
+    return {"token_id": token_id, "marked_read": int(updated)}
+
+
+@app.post("/notifications/subscribe")
+def subscribe_push_notifications(
+    req: PushSubscriptionCreate,
+    x_customer_token: Optional[str] = Header(default=None, alias="X-Customer-Token"),
+    credentials: Optional[HTTPAuthorizationCredentials] = Security(bearer_scheme),
+    db: Session = Depends(get_db),
+):
+    token = db.query(Token).filter(Token.id == req.token_id).first()
+    if not token:
+        raise HTTPException(status_code=404, detail="Token not found")
+    _authorize_token_notifications(req.token_id, x_customer_token, credentials)
+    if not req.endpoint.startswith("https://"):
+        raise HTTPException(status_code=400, detail="Push endpoint must be an HTTPS URL")
+    p256dh = req.keys.p256dh if req.keys else None
+    auth_key = req.keys.auth if req.keys else None
+    if not p256dh or not auth_key:
+        raise HTTPException(status_code=400, detail="Push subscription keys (p256dh, auth) are required")
+
+    existing = (
+        db.query(PushSubscription)
+        .filter(PushSubscription.token_id == req.token_id, PushSubscription.endpoint == req.endpoint)
+        .first()
+    )
+    if existing:
+        existing.p256dh = p256dh
+        existing.auth = auth_key
+        existing.is_active = True
+    else:
+        db.add(
+            PushSubscription(
+                token_id=req.token_id,
+                endpoint=req.endpoint,
+                p256dh=p256dh,
+                auth=auth_key,
+                is_active=True,
+                created_at=utcnow(),
+            )
+        )
+    db.commit()
+    return {"subscribed": True, "token_id": req.token_id}
+
+
+@app.delete("/notifications/subscribe")
+def unsubscribe_push_notifications(
+    req: PushSubscriptionDelete,
+    x_customer_token: Optional[str] = Header(default=None, alias="X-Customer-Token"),
+    credentials: Optional[HTTPAuthorizationCredentials] = Security(bearer_scheme),
+    db: Session = Depends(get_db),
+):
+    token = db.query(Token).filter(Token.id == req.token_id).first()
+    if not token:
+        raise HTTPException(status_code=404, detail="Token not found")
+    _authorize_token_notifications(req.token_id, x_customer_token, credentials)
+    query = db.query(PushSubscription).filter(PushSubscription.token_id == req.token_id)
+    if req.endpoint:
+        query = query.filter(PushSubscription.endpoint == req.endpoint)
+    deactivated = query.update({"is_active": False}, synchronize_session=False)
+    db.commit()
+    return {"unsubscribed": True, "deactivated": int(deactivated)}

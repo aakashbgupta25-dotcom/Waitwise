@@ -21,6 +21,7 @@ import { OfflineBanner } from '../components/OfflineBanner';
 import { TokenStatusChip } from '../components/StatusChip';
 import type { ToastMessage } from '../components/Toast';
 import { WaitTimePrediction } from '../components/WaitTimePrediction';
+import { NotificationCentre } from '../components/NotificationCentre';
 import { LanguageSwitcher, useLanguage } from '../context/LanguageContext';
 import { STRINGS } from '../i18n/en';
 import type { TokenDetail, TokenStatus } from '../types';
@@ -499,6 +500,13 @@ export function TokenStatusPage({
           tokenId={token.id}
           tokenStatus={token.status}
           counterId={token.counter_id}
+        />
+
+        {/* In-App & Browser Push Notification Centre */}
+        <NotificationCentre
+          tokenId={token.id}
+          tokenStatus={token.status}
+          pollTrigger={token.events.length}
         />
 
         {/* Recommendation reason + switch counter option */}

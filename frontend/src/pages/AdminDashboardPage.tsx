@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { api, usePolling } from '../api/client';
 import { AdminLayout } from '../components/AdminLayout';
+import { AdminNotificationAnalytics } from '../components/AdminNotificationAnalytics';
 import { AdminPredictionOverview } from '../components/AdminPredictionOverview';
 import { ChartCanvas } from '../components/ChartCanvas';
 import { CrowdBadge } from '../components/CrowdBadge';
@@ -22,7 +23,7 @@ import { QueueHeatmap } from '../components/QueueHeatmap';
 import { CounterStatusChip, TokenStatusChip } from '../components/StatusChip';
 import type { ToastMessage } from '../components/Toast';
 import { STRINGS } from '../i18n/en';
-import type { CounterDetail, DashboardData, TokenBrief } from '../types';
+import type { CounterDetail, DashboardData, NotificationAnalytics, TokenBrief } from '../types';
 
 export function AdminDashboardPage({
   onToast,
@@ -39,6 +40,13 @@ export function AdminDashboardPage({
     fetchDashboard,
     3000
   );
+
+  const fetchNotifAnalytics = useCallback(() => api.getNotificationAnalytics(), []);
+  const {
+    data: notifAnalytics,
+    loading: notifLoading,
+    error: notifError,
+  } = usePolling<NotificationAnalytics>(fetchNotifAnalytics, 5000);
 
   const handleResetDemo = async () => {
     setResetting(true);
@@ -435,6 +443,12 @@ export function AdminDashboardPage({
                   </div>
                 </section>
               </div>
+
+              <AdminNotificationAnalytics
+                analytics={notifAnalytics}
+                loading={notifLoading}
+                error={notifError}
+              />
             </>
           )
         )}

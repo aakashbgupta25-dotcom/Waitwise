@@ -61,9 +61,16 @@ def process_expired_no_shows(db: Session, now: Optional[datetime] = None) -> int
             .all()
         )
         if not expired:
+            try:
+                from .notifications import evaluate_called_warnings
+                evaluate_called_warnings(db, now=now)
+                db.commit()
+            except Exception:
+                pass
             return 0
 
         updated = 0
+        affected_counters = set()
         for tok in expired:
             # Re-verify inside lock to prevent duplicate transitions
             if tok.status != "called" or not tok.no_show_deadline or tok.no_show_deadline > now:
@@ -81,7 +88,22 @@ def process_expired_no_shows(db: Session, now: Optional[datetime] = None) -> int
                     created_at=now,
                 )
             )
+            try:
+                from .notifications import notify_no_show_expired
+                notify_no_show_expired(db, tok, now=now)
+            except Exception:
+                pass
+            if tok.counter_id is not None:
+                affected_counters.add(tok.counter_id)
             updated += 1
+
+        try:
+            from .notifications import evaluate_called_warnings, evaluate_queue_notifications
+            evaluate_called_warnings(db, now=now)
+            for cid in affected_counters:
+                evaluate_queue_notifications(db, counter_id=cid, now=now)
+        except Exception:
+            pass
 
         if updated:
             db.commit()

@@ -143,3 +143,40 @@ def require_role(*required_roles: str):
         return user
 
     return _dependency
+
+
+def create_customer_access_token(token_id: int) -> str:
+    payload = {
+        "tid": int(token_id),
+        "scope": "customer_token",
+        "exp": int(time.time()) + (60 * 60 * 24),
+    }
+    raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    b64 = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    sig = hmac.new(AUTH_SECRET, b64.encode("ascii"), hashlib.sha256).hexdigest()
+    return f"{b64}.{sig}"
+
+
+def verify_customer_access_token(customer_token: str, expected_token_id: Optional[int] = None) -> int:
+    try:
+        b64, sig = customer_token.split(".", 1)
+    except ValueError:
+        raise HTTPException(status_code=403, detail="Invalid customer token credential")
+
+    expected_sig = hmac.new(AUTH_SECRET, b64.encode("ascii"), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected_sig):
+        raise HTTPException(status_code=403, detail="Invalid customer token signature")
+
+    padding = "=" * (-len(b64) % 4)
+    try:
+        data = json.loads(base64.urlsafe_b64decode(b64 + padding).decode("utf-8"))
+    except Exception:
+        raise HTTPException(status_code=403, detail="Malformed customer token credential")
+
+    if data.get("scope") != "customer_token" or int(data.get("exp", 0)) < int(time.time()):
+        raise HTTPException(status_code=403, detail="Customer token credential expired")
+
+    tid = int(data["tid"])
+    if expected_token_id is not None and tid != int(expected_token_id):
+        raise HTTPException(status_code=403, detail="Access denied for this token")
+    return tid
