@@ -212,11 +212,21 @@ export function usePolling<T>(fetcher: () => Promise<T>, intervalMs = 3000) {
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const fetcherRef = useRef(fetcher);
   fetcherRef.current = fetcher;
+  const dataRef = useRef<T | null>(null);
+  const lastJsonRef = useRef<string | null>(null);
+  const inFlightRef = useRef(false);
 
   const refresh = useCallback(async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     try {
       const result = await fetcherRef.current();
-      setData(result);
+      const nextJson = JSON.stringify(result);
+      if (nextJson !== lastJsonRef.current) {
+        lastJsonRef.current = nextJson;
+        dataRef.current = result;
+        setData(result);
+      }
       setError(null);
       setOffline(false);
       setLastUpdated(new Date());
@@ -226,12 +236,13 @@ export function usePolling<T>(fetcher: () => Promise<T>, intervalMs = 3000) {
         setError(msg);
       } else {
         setOffline(true);
-        if (!data) setError(msg);
+        if (!dataRef.current) setError(msg);
       }
     } finally {
+      inFlightRef.current = false;
       setLoading(false);
     }
-  }, [data]);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -249,7 +260,16 @@ export function usePolling<T>(fetcher: () => Promise<T>, intervalMs = 3000) {
     };
   }, [intervalMs, refresh]);
 
-  return { data, loading, error, offline, lastUpdated, refresh, setData };
+  const updateData = useCallback((next: T | null | ((prev: T | null) => T | null)) => {
+    setData((prev) => {
+      const resolved = typeof next === 'function' ? (next as (p: T | null) => T | null)(prev) : next;
+      dataRef.current = resolved;
+      lastJsonRef.current = resolved === null ? null : JSON.stringify(resolved);
+      return resolved;
+    });
+  }, []);
+
+  return { data, loading, error, offline, lastUpdated, refresh, setData: updateData };
 }
 
 export function getOrCreateDeviceId(): string {

@@ -36,21 +36,51 @@ export function ChartCanvas({
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const chartRef = useRef<Chart | null>(null);
+  const chartTypeRef = useRef<ChartConfiguration['type'] | null>(null);
+  const lastDataSigRef = useRef<string | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    if (chartRef.current) {
-      chartRef.current.destroy();
+
+    const mergedOptions: ChartConfiguration['options'] = {
+      ...config.options,
+      animation: false,
+    };
+
+    const nextSig = JSON.stringify({ type: config.type, data: config.data });
+
+    if (!chartRef.current || chartTypeRef.current !== config.type) {
+      if (chartRef.current) {
+        chartRef.current.destroy();
+      }
+      chartTypeRef.current = config.type;
+      lastDataSigRef.current = nextSig;
+      chartRef.current = new Chart(canvas, {
+        ...config,
+        options: mergedOptions,
+      });
+      return;
     }
-    chartRef.current = new Chart(canvas, config);
+
+    if (nextSig !== lastDataSigRef.current) {
+      lastDataSigRef.current = nextSig;
+      chartRef.current.data = config.data;
+      chartRef.current.options = mergedOptions;
+      chartRef.current.update('none');
+    }
+  }, [config]);
+
+  useEffect(() => {
     return () => {
       if (chartRef.current) {
         chartRef.current.destroy();
         chartRef.current = null;
+        chartTypeRef.current = null;
+        lastDataSigRef.current = null;
       }
     };
-  }, [config]);
+  }, []);
 
   return (
     <div className={`relative w-full ${heightClass}`}>

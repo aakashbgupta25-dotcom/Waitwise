@@ -38,13 +38,14 @@ export function AdminForecastPage() {
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        animation: false,
         plugins: { legend: { display: false } },
         scales: {
           y: { beginAtZero: true, ticks: { precision: 0 } },
         },
       },
     };
-  }, [data]);
+  }, [data?.next_4_hours]);
 
   const lineConfig = useMemo<ChartConfiguration | null>(() => {
     if (!data) return null;
@@ -75,12 +76,13 @@ export function AdminForecastPage() {
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        animation: false,
         scales: {
           y: { beginAtZero: true },
         },
       },
     };
-  }, [data]);
+  }, [data?.today_vs_average]);
 
   return (
     <AdminLayout>
