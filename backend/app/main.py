@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 from datetime import timedelta
 import socket
@@ -19,6 +20,14 @@ from .database import Base, SessionLocal, engine, get_db
 from .forecast import compute_forecast
 from .heatmap import build_heatmap
 from .models import Counter, CounterService, Event, Service, Token, utcnow
+from .no_show import (
+    MAX_GRACE_SECONDS,
+    MIN_GRACE_SECONDS,
+    compute_remaining_seconds,
+    get_grace_period_seconds,
+    process_expired_no_shows,
+    set_grace_period_seconds,
+)
 from .prediction import build_prediction_overview, predict_token_wait
 from .queue_logic import (
     calculate_counter_wait,
@@ -48,6 +57,8 @@ from .schemas import (
     HeatmapOut,
     LoginRequest,
     LoginResponse,
+    NoShowSettingsOut,
+    NoShowSettingsPatch,
     PredictionOut,
     PredictionOverviewOut,
     ReassignRequest,
@@ -72,9 +83,30 @@ def _ensure_schema_columns():
     inspector = inspect(engine)
     if "tokens" in inspector.get_table_names():
         cols = {c["name"] for c in inspector.get_columns("tokens")}
-        if "predicted_wait_minutes" not in cols:
-            with engine.begin() as conn:
+        with engine.begin() as conn:
+            if "predicted_wait_minutes" not in cols:
                 conn.execute(text("ALTER TABLE tokens ADD COLUMN predicted_wait_minutes FLOAT"))
+            if "no_show_deadline" not in cols:
+                conn.execute(text("ALTER TABLE tokens ADD COLUMN no_show_deadline DATETIME"))
+            if "no_show_at" not in cols:
+                conn.execute(text("ALTER TABLE tokens ADD COLUMN no_show_at DATETIME"))
+            if "no_show_reason" not in cols:
+                conn.execute(text("ALTER TABLE tokens ADD COLUMN no_show_reason VARCHAR(160)"))
+
+
+async def _no_show_expiry_loop():
+    while True:
+        try:
+            await asyncio.sleep(5)
+            db = SessionLocal()
+            try:
+                process_expired_no_shows(db)
+            finally:
+                db.close()
+        except asyncio.CancelledError:
+            break
+        except Exception:
+            continue
 
 
 @asynccontextmanager
@@ -84,9 +116,18 @@ async def lifespan(app: FastAPI):
     db = SessionLocal()
     try:
         seed_database(db, with_demo_activity=True)
+        process_expired_no_shows(db)
     finally:
         db.close()
-    yield
+    expiry_task = asyncio.create_task(_no_show_expiry_loop())
+    try:
+        yield
+    finally:
+        expiry_task.cancel()
+        try:
+            await expiry_task
+        except asyncio.CancelledError:
+            pass
 
 
 app = FastAPI(title="WaitWise API", version="1.0.0", lifespan=lifespan)
@@ -119,6 +160,10 @@ def _token_to_brief(token: Token, now=None) -> TokenBrief:
         created_at=token.created_at,
         called_at=token.called_at,
         started_at=token.started_at,
+        no_show_deadline=token.no_show_deadline,
+        no_show_at=token.no_show_at,
+        no_show_reason=token.no_show_reason,
+        remaining_seconds=compute_remaining_seconds(token, now=now),
     )
 
 
@@ -170,6 +215,10 @@ def _build_token_out(db: Session, token: Token, reused: bool = False, now=None) 
         called_at=token.called_at,
         started_at=token.started_at,
         completed_at=token.completed_at,
+        no_show_deadline=token.no_show_deadline,
+        no_show_at=token.no_show_at,
+        no_show_reason=token.no_show_reason,
+        remaining_seconds=compute_remaining_seconds(token, now=now),
         events=[TokenEventOut.model_validate(e) for e in events_sorted],
     )
 
@@ -278,6 +327,7 @@ def auth_me(user: AuthUser = Depends(get_current_user)):
 
 @app.get("/services", response_model=List[ServiceOut])
 def list_services(db: Session = Depends(get_db)):
+    process_expired_no_shows(db)
     now = utcnow()
     services = db.query(Service).order_by(Service.id.asc()).all()
     result: List[ServiceOut] = []
@@ -432,6 +482,7 @@ def create_token(req: TokenCreate, db: Session = Depends(get_db)):
 
 @app.get("/tokens/{token_id}", response_model=TokenOut)
 def get_token(token_id: int, db: Session = Depends(get_db)):
+    process_expired_no_shows(db)
     token = db.query(Token).filter(Token.id == token_id).first()
     if not token:
         raise HTTPException(status_code=404, detail="Token not found")
@@ -501,6 +552,7 @@ def list_counters(
     db: Session = Depends(get_db),
     _: AuthUser = Depends(require_role("operator", "admin")),
 ):
+    process_expired_no_shows(db)
     now = utcnow()
     counters = (
         db.query(Counter)
@@ -623,6 +675,7 @@ def call_next_token(
     db: Session = Depends(get_db),
     _: AuthUser = Depends(require_role("operator", "admin")),
 ):
+    process_expired_no_shows(db)
     try:
         token = call_next_for_counter(db, counter_id)
     except ValueError as exc:
@@ -646,6 +699,7 @@ def token_operator_action(
 
     with queue_lock:
         now = utcnow()
+        process_expired_no_shows(db, now=now)
         token = db.query(Token).options(joinedload(Token.counter)).filter(Token.id == token_id).first()
         if not token:
             raise HTTPException(status_code=404, detail="Token not found")
@@ -655,8 +709,16 @@ def token_operator_action(
         if normalized == "recall":
             if token.status != "called":
                 raise HTTPException(status_code=400, detail="Only a called token can be recalled")
+            # Original grace-period deadline continues so recall cannot reset the timer
             token.called_at = now
-            db.add(Event(token_id=token.id, type="recalled", reason=f"Recalled by {cname}", created_at=now))
+            db.add(
+                Event(
+                    token_id=token.id,
+                    type="recalled",
+                    reason=f"Recalled by {cname} (original deadline continues)",
+                    created_at=now,
+                )
+            )
 
         elif normalized == "start":
             if token.status not in ("called", "waiting"):
@@ -680,8 +742,10 @@ def token_operator_action(
             if token.status != "called":
                 raise HTTPException(status_code=400, detail="Only a called token can be marked no-show")
             token.status = "no_show"
+            token.no_show_at = now
             token.completed_at = now
-            db.add(Event(token_id=token.id, type="no_show", reason=f"Marked no-show at {cname}", created_at=now))
+            token.no_show_reason = "Marked no-show by operator"
+            db.add(Event(token_id=token.id, type="no_show", reason=f"Manual no-show at {cname}", created_at=now))
 
         db.commit()
         return _build_token_out(db, token, now=now)
@@ -692,6 +756,7 @@ def get_dashboard(
     db: Session = Depends(get_db),
     _: AuthUser = Depends(require_role("admin")),
 ):
+    process_expired_no_shows(db)
     now = utcnow()
     start_of_day = now.replace(hour=0, minute=0, second=0, microsecond=0)
     one_hour_ago = now - timedelta(hours=1)
@@ -858,6 +923,7 @@ def get_heatmap(
     db: Session = Depends(get_db),
     _: AuthUser = Depends(require_role("operator", "admin")),
 ):
+    process_expired_no_shows(db)
     return build_heatmap(db)
 
 
@@ -866,11 +932,13 @@ def get_prediction_overview(
     db: Session = Depends(get_db),
     _: AuthUser = Depends(require_role("admin")),
 ):
+    process_expired_no_shows(db)
     return build_prediction_overview(db)
 
 
 @app.get("/predictions/{token_id}", response_model=PredictionOut)
 def get_token_prediction(token_id: str, db: Session = Depends(get_db)):
+    process_expired_no_shows(db)
     query = db.query(Token).options(joinedload(Token.service), joinedload(Token.counter))
     token = None
     if token_id.isdigit():
@@ -904,6 +972,7 @@ def get_display(
     db: Session = Depends(get_db),
     _: AuthUser = Depends(require_role("display", "operator", "admin")),
 ):
+    process_expired_no_shows(db)
     now = utcnow()
     counters = (
         db.query(Counter)
@@ -933,6 +1002,32 @@ def get_display(
         calling_list=[_token_to_brief(t, now=now) for t in calling_only],
         counters=counter_details,
         updated_at=now,
+    )
+
+
+@app.get("/settings/no-show", response_model=NoShowSettingsOut)
+def get_no_show_settings(
+    db: Session = Depends(get_db),
+    _: AuthUser = Depends(require_role("operator", "admin")),
+):
+    return NoShowSettingsOut(
+        grace_period_seconds=get_grace_period_seconds(db),
+        min_seconds=MIN_GRACE_SECONDS,
+        max_seconds=MAX_GRACE_SECONDS,
+    )
+
+
+@app.patch("/settings/no-show", response_model=NoShowSettingsOut)
+def update_no_show_settings(
+    req: NoShowSettingsPatch,
+    db: Session = Depends(get_db),
+    _: AuthUser = Depends(require_role("admin")),
+):
+    saved = set_grace_period_seconds(db, req.grace_period_seconds)
+    return NoShowSettingsOut(
+        grace_period_seconds=saved,
+        min_seconds=MIN_GRACE_SECONDS,
+        max_seconds=MAX_GRACE_SECONDS,
     )
 
 

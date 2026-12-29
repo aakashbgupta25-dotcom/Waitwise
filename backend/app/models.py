@@ -60,6 +60,9 @@ class Token(Base):
     called_at = Column(DateTime, nullable=True)
     started_at = Column(DateTime, nullable=True)
     completed_at = Column(DateTime, nullable=True)
+    no_show_deadline = Column(DateTime, nullable=True, index=True)
+    no_show_at = Column(DateTime, nullable=True)
+    no_show_reason = Column(String(160), nullable=True)
     predicted_wait_minutes = Column(Float, nullable=True)
 
     service = relationship("Service", back_populates="tokens")
@@ -77,3 +80,11 @@ class Event(Base):
     created_at = Column(DateTime, nullable=False, default=utcnow)
 
     token = relationship("Token", back_populates="events")
+
+
+class AppSetting(Base):
+    __tablename__ = "app_settings"
+
+    key = Column(String(64), primary_key=True)
+    value = Column(String(128), nullable=False)
+    updated_at = Column(DateTime, nullable=False, default=utcnow)

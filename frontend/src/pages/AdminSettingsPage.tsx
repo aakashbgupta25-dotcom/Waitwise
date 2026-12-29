@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Edit3, Plus, X } from 'lucide-react';
+import { Clock, Edit3, Plus, X } from 'lucide-react';
 import { api } from '../api/client';
 import { AdminLayout } from '../components/AdminLayout';
 import { CounterStatusChip } from '../components/StatusChip';
 import type { ToastMessage } from '../components/Toast';
 import { STRINGS } from '../i18n/en';
-import type { CounterDetail, CounterStatus, ServiceItem } from '../types';
+import type { CounterDetail, CounterStatus, NoShowSettings, ServiceItem } from '../types';
 
 export function AdminSettingsPage({
   onToast,
@@ -30,20 +30,55 @@ export function AdminSettingsPage({
   const [svcName, setSvcName] = useState('');
   const [svcMins, setSvcMins] = useState(5);
 
+  const [noShowSettings, setNoShowSettings] = useState<NoShowSettings>({
+    grace_period_seconds: 90,
+    min_seconds: 15,
+    max_seconds: 600,
+  });
+  const [graceDraft, setGraceDraft] = useState(90);
+  const [savingGrace, setSavingGrace] = useState(false);
+
   const [saving, setSaving] = useState(false);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [cList, sList] = await Promise.all([api.getCounters(), api.getServices()]);
+      const [cList, sList, ns] = await Promise.all([
+        api.getCounters(),
+        api.getServices(),
+        api.getNoShowSettings(),
+      ]);
       setCounters(cList);
       setServices(sList);
+      setNoShowSettings(ns);
+      setGraceDraft(ns.grace_period_seconds);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to load settings', 'error');
     } finally {
       setLoading(false);
     }
   }, [onToast]);
+
+  const saveGracePeriod = async () => {
+    if (graceDraft < noShowSettings.min_seconds || graceDraft > noShowSettings.max_seconds) {
+      onToast(
+        `Grace period must be between ${noShowSettings.min_seconds} and ${noShowSettings.max_seconds} seconds`,
+        'error'
+      );
+      return;
+    }
+    setSavingGrace(true);
+    try {
+      const updated = await api.updateNoShowSettings(graceDraft);
+      setNoShowSettings(updated);
+      setGraceDraft(updated.grace_period_seconds);
+      onToast(`No-show grace period set to ${updated.grace_period_seconds}s`, 'success');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to save grace period', 'error');
+    } finally {
+      setSavingGrace(false);
+    }
+  };
 
   useEffect(() => {
     void loadAll();
@@ -334,6 +369,53 @@ export function AdminSettingsPage({
                       ))}
                     </tbody>
                   </table>
+                </div>
+              </section>
+
+              {/* No-Show Grace Period Card */}
+              <section className="rounded-xl border border-[#E2E8F0] bg-white p-5 card-shadow">
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+                  <div className="max-w-lg">
+                    <div className="flex items-center gap-2">
+                      <Clock className="h-4 w-4 text-[#1D4ED8]" aria-hidden="true" />
+                      <h2 className="text-base font-semibold text-[#0F172A]">
+                        No-Show Grace Period
+                      </h2>
+                    </div>
+                    <p className="mt-1 text-xs text-[#475569]">
+                      Time allowed after calling a token before it is automatically marked as
+                      No-Show ({noShowSettings.min_seconds}–{noShowSettings.max_seconds} seconds).
+                      Applies to newly called tokens.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-end gap-2.5">
+                    <div>
+                      <label
+                        htmlFor="grace-seconds-input"
+                        className="block text-xs font-semibold text-[#475569]"
+                      >
+                        Grace period (seconds)
+                      </label>
+                      <input
+                        id="grace-seconds-input"
+                        type="number"
+                        min={noShowSettings.min_seconds}
+                        max={noShowSettings.max_seconds}
+                        value={graceDraft}
+                        onChange={(e) => setGraceDraft(Number(e.target.value))}
+                        className="mt-1 min-h-[42px] w-32 rounded-lg border border-[#E2E8F0] px-3 text-sm font-semibold tabular-nums focus:border-[#1D4ED8] focus:outline-none"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      disabled={savingGrace || graceDraft === noShowSettings.grace_period_seconds}
+                      onClick={saveGracePeriod}
+                      className="min-h-[42px] rounded-lg bg-[#1D4ED8] px-4 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:bg-[#94A3B8]"
+                    >
+                      {savingGrace ? 'Saving…' : 'Save'}
+                    </button>
+                  </div>
                 </div>
               </section>
             </div>

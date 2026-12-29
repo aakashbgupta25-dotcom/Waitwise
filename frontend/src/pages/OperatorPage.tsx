@@ -31,6 +31,18 @@ function formatElapsed(isoDate: string | null, nowMs: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+function getRemainingSeconds(deadlineIso: string | null | undefined, nowMs: number): number | null {
+  if (!deadlineIso) return null;
+  const end = new Date(deadlineIso + (deadlineIso.endsWith('Z') ? '' : 'Z')).getTime();
+  return Math.max(0, Math.ceil((end - nowMs) / 1000));
+}
+
+function formatCountdown(totalSeconds: number): string {
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
 export function OperatorPage({
   onToast,
 }: {
@@ -78,6 +90,20 @@ export function OperatorPage({
   );
 
   const activeToken = currentCounter?.current_token ?? null;
+  const calledRemainingSeconds =
+    activeToken?.status === 'called'
+      ? getRemainingSeconds(activeToken.no_show_deadline, nowMs)
+      : null;
+
+  // Trigger immediate backend sync when grace countdown hits 0
+  useEffect(() => {
+    if (activeToken?.status === 'called' && calledRemainingSeconds === 0) {
+      const t = window.setTimeout(() => {
+        void refresh();
+      }, 600);
+      return () => window.clearTimeout(t);
+    }
+  }, [activeToken?.status, calledRemainingSeconds, refresh]);
 
   const handleCallNext = useCallback(async () => {
     if (!currentCounter || busyAction) return;
@@ -367,6 +393,36 @@ export function OperatorPage({
                       </span>
                     )}
                   </div>
+
+                  {activeToken.status === 'called' && calledRemainingSeconds !== null && (
+                    <div
+                      className={`mt-4 flex items-center justify-between gap-3 rounded-xl border px-4 py-3 ${
+                        calledRemainingSeconds === 0
+                          ? 'border-red-300 bg-red-100 text-red-900'
+                          : calledRemainingSeconds < 30
+                            ? 'border-red-200 bg-red-50 text-red-800'
+                            : calledRemainingSeconds <= 60
+                              ? 'border-amber-200 bg-amber-50 text-amber-800'
+                              : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                      }`}
+                    >
+                      <div>
+                        <div className="text-xs font-bold uppercase tracking-wider">
+                          {calledRemainingSeconds === 0
+                            ? 'Grace period expired'
+                            : 'Customer must arrive within'}
+                        </div>
+                        <div className="text-xs opacity-85">
+                          {calledRemainingSeconds === 0
+                            ? 'Automatically marking No-Show…'
+                            : `Assigned to ${currentCounter?.name ?? 'Counter'}`}
+                        </div>
+                      </div>
+                      <div className="text-3xl font-extrabold tabular-nums">
+                        {formatCountdown(calledRemainingSeconds)}
+                      </div>
+                    </div>
+                  )}
 
                   <div className="mt-6 grid grid-cols-2 gap-3">
                     {activeToken.status === 'called' && (

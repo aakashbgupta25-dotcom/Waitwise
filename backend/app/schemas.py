@@ -66,6 +66,10 @@ class TokenBrief(BaseModel):
     created_at: datetime
     called_at: Optional[datetime] = None
     started_at: Optional[datetime] = None
+    no_show_deadline: Optional[datetime] = None
+    no_show_at: Optional[datetime] = None
+    no_show_reason: Optional[str] = None
+    remaining_seconds: Optional[int] = None
 
 
 class CounterDetailOut(BaseModel):
@@ -129,6 +133,10 @@ class TokenOut(BaseModel):
     called_at: Optional[datetime] = None
     started_at: Optional[datetime] = None
     completed_at: Optional[datetime] = None
+    no_show_deadline: Optional[datetime] = None
+    no_show_at: Optional[datetime] = None
+    no_show_reason: Optional[str] = None
+    remaining_seconds: Optional[int] = None
     events: List[TokenEventOut] = Field(default_factory=list)
 
 
@@ -348,3 +356,13 @@ class PredictionOverviewOut(BaseModel):
     high_workload_counters: List[PredictionCounterWorkload] = Field(default_factory=list)
     accuracy: PredictionAccuracyOut
     updated_at: datetime
+
+
+class NoShowSettingsOut(BaseModel):
+    grace_period_seconds: int
+    min_seconds: int
+    max_seconds: int
+
+
+class NoShowSettingsPatch(BaseModel):
+    grace_period_seconds: int = Field(..., ge=15, le=600)

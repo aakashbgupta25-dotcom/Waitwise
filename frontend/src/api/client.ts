@@ -8,6 +8,7 @@ import type {
   ForecastData,
   HeatmapData,
   LoginResponse,
+  NoShowSettings,
   PredictionOverview,
   ServiceItem,
   SimulationResult,
@@ -134,6 +135,12 @@ export const api = {
   runSimulation: (payload: { num_customers: number; arrival_pattern: string; seed: number }) =>
     request<SimulationResult>('/simulate', { method: 'POST', body: JSON.stringify(payload) }),
   getDisplay: () => request<DisplayData>('/display'),
+  getNoShowSettings: () => request<NoShowSettings>('/settings/no-show'),
+  updateNoShowSettings: (grace_period_seconds: number) =>
+    request<NoShowSettings>('/settings/no-show', {
+      method: 'PATCH',
+      body: JSON.stringify({ grace_period_seconds }),
+    }),
   resetDemo: () => request<{ status: string; message: string }>('/demo/reset', { method: 'POST' }),
 };
 

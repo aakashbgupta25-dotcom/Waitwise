@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 import threading
 from typing import List, Optional, Tuple
 from sqlalchemy import func
@@ -371,6 +371,9 @@ def call_next_for_counter(db: Session, counter_id: int, now: Optional[datetime] 
 
         next_token.status = "called"
         next_token.called_at = now
+        from .no_show import get_grace_period_seconds
+        grace_seconds = get_grace_period_seconds(db)
+        next_token.no_show_deadline = now + timedelta(seconds=grace_seconds)
         counter.last_called_priority = bool(next_token.priority)
 
         escalated_note = " (escalated >30m wait)" if is_over_30_min(next_token, now) else ""
@@ -380,6 +383,14 @@ def call_next_for_counter(db: Session, counter_id: int, now: Optional[datetime] 
                 token_id=next_token.id,
                 type="called",
                 reason=f"Called by {counter.name}{prio_note}{escalated_note}",
+                created_at=now,
+            )
+        )
+        db.add(
+            Event(
+                token_id=next_token.id,
+                type="countdown_started",
+                reason=f"Grace period countdown started ({grace_seconds}s)",
                 created_at=now,
             )
         )

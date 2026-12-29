@@ -36,6 +36,10 @@ export interface TokenBrief {
   created_at: string;
   called_at: string | null;
   started_at: string | null;
+  no_show_deadline?: string | null;
+  no_show_at?: string | null;
+  no_show_reason?: string | null;
+  remaining_seconds?: number | null;
 }
 
 export interface CounterDetail {
@@ -89,6 +93,10 @@ export interface TokenDetail {
   called_at: string | null;
   started_at: string | null;
   completed_at: string | null;
+  no_show_deadline?: string | null;
+  no_show_at?: string | null;
+  no_show_reason?: string | null;
+  remaining_seconds?: number | null;
   events: TokenEvent[];
 }
 
@@ -297,4 +305,10 @@ export interface PredictionOverview {
   high_workload_counters: PredictionCounterWorkload[];
   accuracy: PredictionAccuracy;
   updated_at: string;
+}
+
+export interface NoShowSettings {
+  grace_period_seconds: number;
+  min_seconds: number;
+  max_seconds: number;
 }

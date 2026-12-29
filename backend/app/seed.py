@@ -105,6 +105,7 @@ def seed_database(db: Session, with_demo_activity: bool = True, force_reset: boo
             created_at=now - timedelta(minutes=c_ago),
             called_at=now - timedelta(minutes=cal_ago),
             started_at=(now - timedelta(minutes=st_ago)) if st_ago is not None else None,
+            no_show_deadline=(now + timedelta(seconds=90)) if status == "called" else None,
         )
         db.add(t)
         db.flush()

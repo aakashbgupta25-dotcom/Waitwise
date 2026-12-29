@@ -57,6 +57,7 @@ export function TokenStatusPage({
   const [switching, setSwitching] = useState(false);
   const [ringtoneMuted, setRingtoneMuted] = useState(false);
   const [audioUnlocked, setAudioUnlocked] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [notifPermission, setNotifPermission] = useState<NotificationPermission>(
     typeof Notification !== 'undefined' ? Notification.permission : 'denied'
   );
@@ -64,6 +65,13 @@ export function TokenStatusPage({
   const prevStatusRef = useRef<string | null>(null);
   const prevCalledAtRef = useRef<string | null>(null);
   const prevNearTurnRef = useRef<boolean>(false);
+  const lowTimeNotifiedForRef = useRef<string | null>(null);
+  const noShowNotifiedForRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
 
   // Unlock mobile browser audio on any touch/click so ringtone plays reliably when called
   useEffect(() => {
@@ -122,10 +130,62 @@ export function TokenStatusPage({
       }
     }
 
+    if (token.status === 'no_show' && noShowNotifiedForRef.current !== token.id) {
+      noShowNotifiedForRef.current = token.id;
+      if (prevStatusRef.current === 'called') {
+        playChime(false);
+        triggerVibration([200, 100, 200]);
+        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+          new Notification(`${token.number} — Marked No-Show`, {
+            body:
+              token.no_show_reason ??
+              'Your token was marked as No-Show because you did not arrive within the allowed time.',
+          });
+        }
+      }
+    }
+
     prevStatusRef.current = token.status;
     prevCalledAtRef.current = token.called_at;
     prevNearTurnRef.current = token.near_turn;
   }, [token, t]);
+
+  const calledRemainingSeconds =
+    token?.status === 'called' && token.no_show_deadline
+      ? Math.max(
+          0,
+          Math.ceil(
+            (new Date(
+              token.no_show_deadline + (token.no_show_deadline.endsWith('Z') ? '' : 'Z')
+            ).getTime() -
+              nowMs) /
+              1000
+          )
+        )
+      : null;
+
+  // Notify once when grace period drops <= 30s, and sync backend when it hits 0
+  useEffect(() => {
+    if (!token || token.status !== 'called' || calledRemainingSeconds === null) return;
+    if (calledRemainingSeconds > 0 && calledRemainingSeconds <= 30) {
+      const key = `${token.id}-${token.no_show_deadline}`;
+      if (lowTimeNotifiedForRef.current !== key) {
+        lowTimeNotifiedForRef.current = key;
+        playChime(false);
+        triggerVibration([180, 90, 180]);
+        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+          new Notification(`${token.number} — Hurry to ${token.counter_name ?? 'Counter'}`, {
+            body: `Less than ${calledRemainingSeconds} seconds remaining before automatic no-show.`,
+          });
+        }
+      }
+    } else if (calledRemainingSeconds === 0) {
+      const tmr = window.setTimeout(() => {
+        void refresh();
+      }, 600);
+      return () => window.clearTimeout(tmr);
+    }
+  }, [token, calledRemainingSeconds, refresh]);
 
   // Repeat phone message ringtone & vibration every 3.5s while status === 'called' unless muted
   useEffect(() => {
@@ -235,10 +295,31 @@ export function TokenStatusPage({
           <div className="mt-2 text-[64px] font-extrabold leading-none tracking-tight tabular-nums">
             {token.number}
           </div>
-          <h1 className="mt-4 text-3xl font-extrabold">{t.token.yourTurnTitle}</h1>
+          <h1 className="mt-4 text-3xl font-extrabold uppercase tracking-wide">
+            YOUR TURN IS NOW!
+          </h1>
           <p className="mt-2 text-2xl font-bold text-blue-100">
-            {t.token.yourTurnSubtitle(token.counter_name ?? 'Counter')}
+            Please reach {token.counter_name ?? 'your counter'}.
           </p>
+
+          {calledRemainingSeconds !== null && (
+            <div className="mt-5 inline-flex flex-col items-center rounded-2xl border border-white/25 bg-white/15 px-6 py-3">
+              <span className="text-xs font-semibold uppercase tracking-wider text-blue-100">
+                {calledRemainingSeconds === 0
+                  ? 'Grace period expired — checking status…'
+                  : 'Time remaining'}
+              </span>
+              <span className="mt-1 text-4xl font-extrabold tabular-nums text-white">
+                {String(Math.floor(calledRemainingSeconds / 60)).padStart(2, '0')}:
+                {String(calledRemainingSeconds % 60).padStart(2, '0')}
+              </span>
+              {calledRemainingSeconds > 0 && calledRemainingSeconds <= 30 && (
+                <span className="mt-1 text-xs font-semibold text-amber-200">
+                  Please arrive immediately before your token expires
+                </span>
+              )}
+            </div>
+          )}
 
           <div className="mt-6 flex justify-center">
             <button
@@ -396,7 +477,11 @@ export function TokenStatusPage({
               {token.status === 'no_show' && (
                 <>
                   <p className="font-semibold text-[#B45309]">{t.token.missedTitle}</p>
-                  <p className="mt-1 text-xs text-[#475569]">{t.token.missedBody}</p>
+                  <p className="mt-1 text-xs text-[#475569]">
+                    {token.no_show_reason === 'Grace period expired'
+                      ? 'Your token was marked as No-Show because you did not arrive within the allowed time.'
+                      : token.no_show_reason || t.token.missedBody}
+                  </p>
                 </>
               )}
               {token.status === 'cancelled' && (
