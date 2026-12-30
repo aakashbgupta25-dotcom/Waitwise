@@ -6,6 +6,7 @@ import {
   FlaskConical,
   LayoutDashboard,
   LogOut,
+  Megaphone,
   Menu,
   Monitor,
   RotateCcw,
@@ -31,6 +32,7 @@ const STAFF_NAV_LINKS: Array<{
   { to: '/admin/forecast', label: STRINGS.admin.crowdForecast, shortLabel: 'Forecast', icon: BarChart3, requiredRole: 'admin' },
   { to: '/admin/simulation', label: STRINGS.admin.simulation, shortLabel: 'Simulate', icon: FlaskConical, requiredRole: 'admin' },
   { to: '/admin/settings', label: STRINGS.admin.settings, shortLabel: 'Settings', icon: Settings, requiredRole: 'admin' },
+  { to: '/admin/advertisements', label: STRINGS.admin.advertisements, shortLabel: 'Ads', icon: Megaphone, requiredRole: 'admin' },
 ];
 
 const MOBILE_PRIMARY_ROUTES = ['/admin', '/operator', '/display'];

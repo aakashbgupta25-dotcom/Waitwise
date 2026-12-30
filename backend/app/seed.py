@@ -1,12 +1,58 @@
 from datetime import timedelta
 from sqlalchemy.orm import Session
 
-from .models import Counter, CounterService, Event, Service, Token, utcnow
+from .models import (
+    Advertisement,
+    AdvertisementEvent,
+    Counter,
+    CounterService,
+    Event,
+    Service,
+    Token,
+    utcnow,
+)
 from .queue_logic import recommend_counter
+
+
+def _seed_advertisements(db: Session) -> None:
+    if db.query(Advertisement).count() > 0:
+        return
+    today = utcnow().date()
+    db.add_all(
+        [
+            Advertisement(
+                title="Open a Savings Account and Earn More",
+                description="Explore high-yield savings options and enjoy digital banking with your bank.",
+                image_url=None,
+                destination_url="https://www.example.com/savings-offer",
+                category="savings",
+                start_date=today - timedelta(days=1),
+                end_date=today + timedelta(days=30),
+                status="active",
+                target_branch=None,
+                target_service=None,
+            ),
+            Advertisement(
+                title="Fixed Deposit Tax Saver",
+                description="Lock in your savings for a fixed term and enjoy predictable returns.",
+                image_url=None,
+                destination_url="https://www.example.com/fixed-deposit-offer",
+                category="fixed_deposit",
+                start_date=today - timedelta(days=1),
+                end_date=today + timedelta(days=30),
+                status="active",
+                target_branch=None,
+                target_service="D",
+            ),
+        ]
+    )
+    db.commit()
 
 
 def seed_database(db: Session, with_demo_activity: bool = True, force_reset: bool = False) -> None:
     if force_reset:
+        db.query(AdvertisementEvent).delete()
+        db.query(Advertisement).delete()
         db.query(Event).delete()
         db.query(Token).delete()
         db.query(CounterService).delete()
@@ -15,6 +61,8 @@ def seed_database(db: Session, with_demo_activity: bool = True, force_reset: boo
         db.commit()
 
     if db.query(Service).count() > 0:
+        if with_demo_activity:
+            _seed_advertisements(db)
         return
 
     # 1. Seed Services (PRD Section 5)
@@ -137,4 +185,4 @@ def seed_database(db: Session, with_demo_activity: bool = True, force_reset: boo
         db.flush()
         db.add(Event(token_id=t.id, type="created", reason=t.recommendation_reason, created_at=t.created_at))
 
-    db.commit()
+    _seed_advertisements(db)

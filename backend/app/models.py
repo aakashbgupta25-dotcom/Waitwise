@@ -1,5 +1,16 @@
 from datetime import datetime, timezone
-from sqlalchemy import Boolean, Column, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import (
+    Boolean,
+    Column,
+    Date,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import relationship
 from .database import Base
 
@@ -122,3 +133,53 @@ class PushSubscription(Base):
     created_at = Column(DateTime, nullable=False, default=utcnow)
 
     token = relationship("Token", back_populates="push_subscriptions")
+
+
+class Advertisement(Base):
+    __tablename__ = "advertisements"
+
+    id = Column(Integer, primary_key=True, index=True)
+    title = Column(String(120), nullable=False)
+    description = Column(Text, nullable=False)
+    image_url = Column(String(1024), nullable=True)
+    destination_url = Column(String(1024), nullable=False)
+    category = Column(String(40), nullable=False, index=True)
+    start_date = Column(Date, nullable=False)
+    end_date = Column(Date, nullable=False)
+    status = Column(String(20), nullable=False, default="inactive", index=True)
+    target_branch = Column(String(120), nullable=True, index=True)
+    target_service = Column(String(8), nullable=True, index=True)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
+    updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+
+    events = relationship(
+        "AdvertisementEvent",
+        back_populates="advertisement",
+        cascade="all, delete-orphan",
+    )
+
+
+class AdvertisementEvent(Base):
+    __tablename__ = "advertisement_events"
+
+    id = Column(Integer, primary_key=True, index=True)
+    advertisement_id = Column(
+        Integer,
+        ForeignKey("advertisements.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    event_type = Column(String(20), nullable=False, index=True)
+    dedupe_key = Column(String(160), nullable=False)
+    created_at = Column(DateTime, nullable=False, default=utcnow, index=True)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "advertisement_id",
+            "event_type",
+            "dedupe_key",
+            name="uq_advertisement_event_dedupe",
+        ),
+    )
+
+    advertisement = relationship("Advertisement", back_populates="events")

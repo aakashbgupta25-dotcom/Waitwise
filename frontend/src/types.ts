@@ -344,3 +344,64 @@ export interface NotificationAnalytics {
   active_subscriptions_count: number;
   by_event_type: Record<string, number>;
 }
+
+export type AdCategory = 'savings' | 'fixed_deposit' | 'credit_card' | 'loan' | 'bank_service';
+export type AdStatus = 'active' | 'inactive';
+
+export interface Advertisement {
+  id: number;
+  title: string;
+  description: string;
+  image_url: string | null;
+  destination_url: string;
+  category: AdCategory;
+  start_date: string;
+  end_date: string;
+  status: AdStatus;
+  target_branch: string | null;
+  target_service: string | null;
+  impressions: number;
+  clicks: number;
+  ctr: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdvertisementCustomer {
+  id: number;
+  title: string;
+  description: string;
+  image_url: string | null;
+  destination_url: string;
+  category: AdCategory;
+  target_branch: string | null;
+  target_service: string | null;
+}
+
+export interface AdvertisementInput {
+  title: string;
+  description: string;
+  image_url: string | null;
+  destination_url: string;
+  category: AdCategory;
+  start_date: string;
+  end_date: string;
+  status: AdStatus;
+  target_branch: string | null;
+  target_service: string | null;
+}
+
+export type AdvertisementUpdateInput = Partial<AdvertisementInput>;
+
+export interface AdOverview {
+  total_advertisements: number;
+  active_advertisements: number;
+  total_impressions: number;
+  total_clicks: number;
+  overall_ctr: number;
+}
+
+export interface AdAnalytics {
+  overview: AdOverview;
+  campaigns: Advertisement[];
+}

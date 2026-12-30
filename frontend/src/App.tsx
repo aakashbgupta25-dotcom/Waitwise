@@ -5,6 +5,7 @@ import { ToastContainer, type ToastMessage } from './components/Toast';
 import { AuthProvider } from './context/AuthContext';
 import { LanguageProvider } from './context/LanguageContext';
 import { AdminDashboardPage } from './pages/AdminDashboardPage';
+import { AdminAdsPage } from './pages/AdminAdsPage';
 import { AdminForecastPage } from './pages/AdminForecastPage';
 import { AdminSettingsPage } from './pages/AdminSettingsPage';
 import { AdminSimulationPage } from './pages/AdminSimulationPage';
@@ -74,6 +75,14 @@ export function App() {
             element={
               <ProtectedRoute requiredRole="admin">
                 <AdminSettingsPage onToast={addToast} />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/admin/advertisements"
+            element={
+              <ProtectedRoute requiredRole="admin">
+                <AdminAdsPage onToast={addToast} />
               </ProtectedRoute>
             }
           />

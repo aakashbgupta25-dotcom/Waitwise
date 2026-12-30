@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   AuthUser,
+  AdAnalytics,
+  AdStatus,
+  Advertisement,
+  AdvertisementCustomer,
+  AdvertisementInput,
+  AdvertisementUpdateInput,
   CounterDetail,
   CounterStatus,
   DashboardData,
@@ -97,6 +103,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
     }
     throw new ApiError(detail, res.status);
   }
+  if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
 }
 
@@ -202,6 +209,39 @@ export const api = {
       body: JSON.stringify({ token_id: tokenId, endpoint }),
     }),
   getNotificationAnalytics: () => request<NotificationAnalytics>('/notifications/analytics'),
+  getEligibleAds: (tokenId: number | string) =>
+    request<AdvertisementCustomer[]>(`/advertisements/eligible?token_id=${encodeURIComponent(String(tokenId))}`),
+  recordAdImpression: (advertisementId: number, tokenId: number) =>
+    request<{ recorded: boolean; duplicate: boolean }>(`/advertisements/${advertisementId}/impressions`, {
+      method: 'POST',
+      headers: customerHeaders(tokenId),
+      body: JSON.stringify({ token_id: tokenId }),
+    }),
+  recordAdClick: (advertisementId: number, tokenId: number) =>
+    request<{ recorded: boolean; duplicate: boolean }>(`/advertisements/${advertisementId}/clicks`, {
+      method: 'POST',
+      headers: customerHeaders(tokenId),
+      body: JSON.stringify({ token_id: tokenId }),
+    }),
+  getAdvertisements: () => request<Advertisement[]>('/admin/advertisements'),
+  getAdAnalytics: () => request<AdAnalytics>('/admin/advertisements/analytics'),
+  createAdvertisement: (payload: AdvertisementInput) =>
+    request<Advertisement>('/admin/advertisements', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateAdvertisement: (id: number, payload: AdvertisementUpdateInput) =>
+    request<Advertisement>(`/admin/advertisements/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  setAdvertisementStatus: (id: number, status: AdStatus) =>
+    request<Advertisement>(`/admin/advertisements/${id}/status`, {
+      method: 'POST',
+      body: JSON.stringify({ status }),
+    }),
+  deleteAdvertisement: (id: number) =>
+    request<void>(`/admin/advertisements/${id}`, { method: 'DELETE' }),
 };
 
 export function usePolling<T>(fetcher: () => Promise<T>, intervalMs = 3000) {

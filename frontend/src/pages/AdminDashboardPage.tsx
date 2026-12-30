@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { api, usePolling } from '../api/client';
 import { AdminLayout } from '../components/AdminLayout';
+import { AdminAdAnalytics } from '../components/AdminAdAnalytics';
 import { AdminNotificationAnalytics } from '../components/AdminNotificationAnalytics';
 import { AdminPredictionOverview } from '../components/AdminPredictionOverview';
 import { ChartCanvas } from '../components/ChartCanvas';
@@ -449,6 +450,8 @@ export function AdminDashboardPage({
                 loading={notifLoading}
                 error={notifError}
               />
+
+              <AdminAdAnalytics />
             </>
           )
         )}

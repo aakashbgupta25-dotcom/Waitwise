@@ -1,6 +1,31 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import List, Literal, Optional
-from pydantic import BaseModel, ConfigDict, Field
+from urllib.parse import urlparse
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+
+def _validate_http_url(value: Optional[str], field_name: str) -> Optional[str]:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    try:
+        parsed = urlparse(cleaned)
+    except ValueError as exc:
+        raise ValueError(f"{field_name} is not a valid URL") from exc
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        raise ValueError(f"{field_name} must be a valid http:// or https:// URL")
+    if parsed.username or parsed.password:
+        raise ValueError(f"{field_name} must not contain embedded credentials")
+    if any(ch.isspace() for ch in cleaned):
+        raise ValueError(f"{field_name} contains whitespace")
+    if any(ch in cleaned for ch in ['"', "<", ">", "`", "\\"]):
+        raise ValueError(f"{field_name} contains unsafe characters")
+    return cleaned
+
+
+AdCategory = Literal["savings", "fixed_deposit", "credit_card", "loan", "bank_service"]
+AdStatus = Literal["active", "inactive"]
 
 
 class ServiceBase(BaseModel):
@@ -411,3 +436,134 @@ class NotificationAnalyticsOut(BaseModel):
     push_failed_count: int
     active_subscriptions_count: int
     by_event_type: dict[str, int] = Field(default_factory=dict)
+
+
+class AdvertisementCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(..., min_length=3, max_length=120)
+    description: str = Field(..., min_length=10, max_length=500)
+    image_url: Optional[str] = Field(None, max_length=1024)
+    destination_url: str = Field(..., min_length=8, max_length=1024)
+    category: AdCategory
+    start_date: date
+    end_date: date
+    status: AdStatus = "inactive"
+    target_branch: Optional[str] = Field(None, max_length=120)
+    target_service: Optional[str] = Field(None, max_length=8)
+
+    @field_validator("title", "description", "target_branch", "target_service", mode="before")
+    @classmethod
+    def _strip_text(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("destination_url", "image_url")
+    @classmethod
+    def _validate_url(cls, value):
+        return _validate_http_url(value, "URL")
+
+    @field_validator("target_service")
+    @classmethod
+    def _normalize_service(cls, value):
+        return value.upper() if value and value.strip() else None
+
+    @field_validator("end_date")
+    @classmethod
+    def _validate_date_range(cls, end_date, info):
+        start_date = info.data.get("start_date")
+        if start_date is not None and end_date < start_date:
+            raise ValueError("end_date must be on or after start_date")
+        return end_date
+
+
+class AdvertisementUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: Optional[str] = Field(None, min_length=3, max_length=120)
+    description: Optional[str] = Field(None, min_length=10, max_length=500)
+    image_url: Optional[str] = Field(None, max_length=1024)
+    destination_url: Optional[str] = Field(None, min_length=8, max_length=1024)
+    category: Optional[AdCategory] = None
+    start_date: Optional[date] = None
+    end_date: Optional[date] = None
+    status: Optional[AdStatus] = None
+    target_branch: Optional[str] = Field(None, max_length=120)
+    target_service: Optional[str] = Field(None, max_length=8)
+
+    @field_validator("title", "description", "target_branch", "target_service", mode="before")
+    @classmethod
+    def _strip_text(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("destination_url", "image_url")
+    @classmethod
+    def _validate_url(cls, value):
+        return _validate_http_url(value, "URL")
+
+    @field_validator("target_service")
+    @classmethod
+    def _normalize_service(cls, value):
+        return value.upper() if value and value.strip() else None
+
+    @model_validator(mode="after")
+    def _reject_null_required_fields(self):
+        nullable_fields = {"image_url", "target_branch", "target_service"}
+        for field in self.model_fields_set:
+            if field not in nullable_fields and getattr(self, field) is None:
+                raise ValueError(f"{field} cannot be null")
+        return self
+
+
+class AdStatusUpdate(BaseModel):
+    status: AdStatus
+
+
+class AdvertisementOut(BaseModel):
+    id: int
+    title: str
+    description: str
+    image_url: Optional[str] = None
+    destination_url: str
+    category: str
+    start_date: date
+    end_date: date
+    status: str
+    target_branch: Optional[str] = None
+    target_service: Optional[str] = None
+    impressions: int = 0
+    clicks: int = 0
+    ctr: float = 0.0
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class AdvertisementCustomerOut(BaseModel):
+    id: int
+    title: str
+    description: str
+    image_url: Optional[str] = None
+    destination_url: str
+    category: str
+    target_branch: Optional[str] = None
+    target_service: Optional[str] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class AdEngagementRequest(BaseModel):
+    token_id: int = Field(..., ge=1)
+
+
+class AdOverviewOut(BaseModel):
+    total_advertisements: int
+    active_advertisements: int
+    total_impressions: int
+    total_clicks: int
+    overall_ctr: float
+
+
+class AdAnalyticsOut(BaseModel):
+    overview: AdOverviewOut
+    campaigns: List[AdvertisementOut]

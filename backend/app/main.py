@@ -6,7 +6,7 @@ from typing import List, Optional
 from fastapi import Depends, FastAPI, Header, HTTPException, Security
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials
-from sqlalchemy import inspect, text
+from sqlalchemy import func, inspect, or_, text
 from sqlalchemy.orm import Session, joinedload
 
 from .auth import (
@@ -24,7 +24,18 @@ from .auth import (
 from .database import Base, SessionLocal, engine, get_db
 from .forecast import compute_forecast
 from .heatmap import build_heatmap
-from .models import Counter, CounterService, Event, Notification, PushSubscription, Service, Token, utcnow
+from .models import (
+    Advertisement,
+    AdvertisementEvent,
+    Counter,
+    CounterService,
+    Event,
+    Notification,
+    PushSubscription,
+    Service,
+    Token,
+    utcnow,
+)
 from .no_show import (
     MAX_GRACE_SECONDS,
     MIN_GRACE_SECONDS,
@@ -60,6 +71,14 @@ from .queue_logic import (
     recommend_counter,
 )
 from .schemas import (
+    AdAnalyticsOut,
+    AdEngagementRequest,
+    AdOverviewOut,
+    AdStatusUpdate,
+    AdvertisementCreate,
+    AdvertisementCustomerOut,
+    AdvertisementOut,
+    AdvertisementUpdate,
     AlertOut,
     AuthUserOut,
     CounterCreate,
@@ -301,9 +320,136 @@ def _build_counter_detail(db: Session, counter: Counter, now=None) -> CounterDet
     )
 
 
+def _ad_stats(db: Session, ads: List[Advertisement]) -> List[AdvertisementOut]:
+    if not ads:
+        return []
+    ids = [ad.id for ad in ads]
+    rows = (
+        db.query(AdvertisementEvent.advertisement_id, AdvertisementEvent.event_type, func.count())
+        .filter(AdvertisementEvent.advertisement_id.in_(ids))
+        .group_by(AdvertisementEvent.advertisement_id, AdvertisementEvent.event_type)
+        .all()
+    )
+    counts: dict[int, dict[str, int]] = {}
+    for ad_id, event_type, count in rows:
+        bucket = counts.setdefault(int(ad_id), {"impressions": 0, "clicks": 0})
+        if event_type == "impression":
+            bucket["impressions"] = int(count)
+        elif event_type == "click":
+            bucket["clicks"] = int(count)
+
+    result: List[AdvertisementOut] = []
+    for ad in ads:
+        bucket = counts.get(ad.id, {"impressions": 0, "clicks": 0})
+        impressions = bucket["impressions"]
+        clicks = bucket["clicks"]
+        result.append(
+            AdvertisementOut(
+                id=ad.id,
+                title=ad.title,
+                description=ad.description,
+                image_url=ad.image_url,
+                destination_url=ad.destination_url,
+                category=ad.category,
+                start_date=ad.start_date,
+                end_date=ad.end_date,
+                status=ad.status,
+                target_branch=ad.target_branch,
+                target_service=ad.target_service,
+                impressions=impressions,
+                clicks=clicks,
+                ctr=round((clicks / impressions) * 100, 2) if impressions else 0.0,
+                created_at=ad.created_at,
+                updated_at=ad.updated_at,
+            )
+        )
+    return result
+
+
+def _eligible_ad_query(db: Session, service_code: Optional[str]):
+    today = utcnow().date()
+    query = db.query(Advertisement).filter(
+        Advertisement.status == "active",
+        Advertisement.start_date <= today,
+        Advertisement.end_date >= today,
+        or_(
+            Advertisement.target_branch.is_(None),
+            Advertisement.target_branch == BRANCH_NAME,
+        ),
+    )
+    if service_code:
+        query = query.filter(
+            or_(
+                Advertisement.target_service.is_(None),
+                Advertisement.target_service == service_code,
+            )
+        )
+    else:
+        query = query.filter(Advertisement.target_service.is_(None))
+    return query.order_by(Advertisement.created_at.desc(), Advertisement.id.desc())
+
+
+def _get_active_ad(db: Session, ad_id: int) -> Advertisement:
+    ad = db.get(Advertisement, ad_id)
+    if ad is None:
+        raise HTTPException(status_code=404, detail="Advertisement not found")
+    today = utcnow().date()
+    if ad.status != "active" or ad.start_date > today or ad.end_date < today:
+        raise HTTPException(status_code=409, detail="Advertisement is not active")
+    return ad
+
+
+def _record_ad_event(db: Session, ad: Advertisement, event_type: str, dedupe_key: str) -> bool:
+    key = dedupe_key.strip()
+    if not key:
+        raise HTTPException(status_code=422, detail="dedupe_key is required")
+    existing = (
+        db.query(AdvertisementEvent)
+        .filter(
+            AdvertisementEvent.advertisement_id == ad.id,
+            AdvertisementEvent.event_type == event_type,
+            AdvertisementEvent.dedupe_key == key,
+        )
+        .first()
+    )
+    if existing is not None:
+        return False
+    db.add(
+        AdvertisementEvent(
+            advertisement_id=ad.id,
+            event_type=event_type,
+            dedupe_key=key,
+            created_at=utcnow(),
+        )
+    )
+    db.commit()
+    return True
+
+
 @app.get("/health")
 def health_check():
     return {"status": "ok"}
+
+
+@app.get("/advertisements/eligible", response_model=List[AdvertisementCustomerOut])
+def list_eligible_advertisements(
+    token_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+):
+    service_code = None
+    if token_id is not None:
+        token = (
+            db.query(Token)
+            .options(joinedload(Token.service))
+            .filter(Token.id == token_id)
+            .first()
+        )
+        if token is None:
+            raise HTTPException(status_code=404, detail="Token not found")
+        if token.service is not None:
+            service_code = token.service.code
+    ads = _eligible_ad_query(db, service_code).all()
+    return [AdvertisementCustomerOut.model_validate(ad) for ad in ads]
 
 
 @app.get("/network-info")
@@ -1106,6 +1252,150 @@ def reset_demo(
     with queue_lock:
         seed_database(db, with_demo_activity=True, force_reset=True)
     return {"status": "reset", "message": "Demo data reset to initial branch setup"}
+
+
+@app.post("/admin/advertisements", response_model=AdvertisementOut, status_code=201)
+def create_advertisement(
+    req: AdvertisementCreate,
+    db: Session = Depends(get_db),
+    _: AuthUser = Depends(require_role("admin")),
+):
+    if req.target_service is not None:
+        service = db.query(Service).filter(Service.code == req.target_service).first()
+        if service is None:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Target service code {req.target_service} does not exist",
+            )
+    ad = Advertisement(**req.model_dump())
+    db.add(ad)
+    db.commit()
+    db.refresh(ad)
+    return _ad_stats(db, [ad])[0]
+
+
+@app.get("/admin/advertisements", response_model=List[AdvertisementOut])
+def list_advertisements(
+    db: Session = Depends(get_db),
+    _: AuthUser = Depends(require_role("admin")),
+):
+    ads = db.query(Advertisement).order_by(Advertisement.id.desc()).all()
+    return _ad_stats(db, ads)
+
+
+@app.get("/admin/advertisements/analytics", response_model=AdAnalyticsOut)
+def get_advertisement_analytics(
+    db: Session = Depends(get_db),
+    _: AuthUser = Depends(require_role("admin")),
+):
+    ads = db.query(Advertisement).order_by(Advertisement.id.desc()).all()
+    campaigns = _ad_stats(db, ads)
+    impressions = sum(campaign.impressions for campaign in campaigns)
+    clicks = sum(campaign.clicks for campaign in campaigns)
+    return AdAnalyticsOut(
+        overview=AdOverviewOut(
+            total_advertisements=len(campaigns),
+            active_advertisements=sum(1 for campaign in campaigns if campaign.status == "active"),
+            total_impressions=impressions,
+            total_clicks=clicks,
+            overall_ctr=round((clicks / impressions) * 100, 2) if impressions else 0.0,
+        ),
+        campaigns=campaigns,
+    )
+
+
+@app.patch("/admin/advertisements/{ad_id}", response_model=AdvertisementOut)
+def update_advertisement(
+    ad_id: int,
+    req: AdvertisementUpdate,
+    db: Session = Depends(get_db),
+    _: AuthUser = Depends(require_role("admin")),
+):
+    ad = db.get(Advertisement, ad_id)
+    if ad is None:
+        raise HTTPException(status_code=404, detail="Advertisement not found")
+    changes = req.model_dump(exclude_unset=True)
+    if changes.get("target_service") is not None:
+        service = db.query(Service).filter(Service.code == changes["target_service"]).first()
+        if service is None:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Target service code {changes['target_service']} does not exist",
+            )
+    merged_start = changes.get("start_date", ad.start_date)
+    merged_end = changes.get("end_date", ad.end_date)
+    if merged_end < merged_start:
+        raise HTTPException(status_code=400, detail="end_date must be on or after start_date")
+    for field, value in changes.items():
+        setattr(ad, field, value)
+    ad.updated_at = utcnow()
+    db.commit()
+    db.refresh(ad)
+    return _ad_stats(db, [ad])[0]
+
+
+@app.post("/admin/advertisements/{ad_id}/status", response_model=AdvertisementOut)
+def update_advertisement_status(
+    ad_id: int,
+    req: AdStatusUpdate,
+    db: Session = Depends(get_db),
+    _: AuthUser = Depends(require_role("admin")),
+):
+    ad = db.get(Advertisement, ad_id)
+    if ad is None:
+        raise HTTPException(status_code=404, detail="Advertisement not found")
+    ad.status = req.status
+    ad.updated_at = utcnow()
+    db.commit()
+    db.refresh(ad)
+    return _ad_stats(db, [ad])[0]
+
+
+@app.delete("/admin/advertisements/{ad_id}", status_code=204)
+def delete_advertisement(
+    ad_id: int,
+    db: Session = Depends(get_db),
+    _: AuthUser = Depends(require_role("admin")),
+):
+    ad = db.get(Advertisement, ad_id)
+    if ad is None:
+        raise HTTPException(status_code=404, detail="Advertisement not found")
+    db.delete(ad)
+    db.commit()
+
+
+@app.post("/advertisements/{ad_id}/impressions")
+def record_ad_impression(
+    ad_id: int,
+    req: AdEngagementRequest,
+    x_customer_token: Optional[str] = Header(default=None, alias="X-Customer-Token"),
+    credentials: Optional[HTTPAuthorizationCredentials] = Security(bearer_scheme),
+    db: Session = Depends(get_db),
+):
+    token = db.query(Token).filter(Token.id == req.token_id).first()
+    if token is None:
+        raise HTTPException(status_code=404, detail="Token not found")
+    _authorize_token_notifications(req.token_id, x_customer_token, credentials)
+    ad = _get_active_ad(db, ad_id)
+    recorded = _record_ad_event(db, ad, "impression", f"token:{req.token_id}")
+    return {"recorded": recorded, "duplicate": not recorded}
+
+
+@app.post("/advertisements/{ad_id}/clicks")
+def record_ad_click(
+    ad_id: int,
+    req: AdEngagementRequest,
+    x_customer_token: Optional[str] = Header(default=None, alias="X-Customer-Token"),
+    credentials: Optional[HTTPAuthorizationCredentials] = Security(bearer_scheme),
+    db: Session = Depends(get_db),
+):
+    token = db.query(Token).filter(Token.id == req.token_id).first()
+    if token is None:
+        raise HTTPException(status_code=404, detail="Token not found")
+    _authorize_token_notifications(req.token_id, x_customer_token, credentials)
+    ad = _get_active_ad(db, ad_id)
+    recorded = _record_ad_event(db, ad, "click", f"token:{req.token_id}")
+    return {"recorded": recorded, "duplicate": not recorded}
 
 
 def _authorize_token_notifications(

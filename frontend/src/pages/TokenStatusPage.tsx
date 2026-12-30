@@ -21,10 +21,11 @@ import { OfflineBanner } from '../components/OfflineBanner';
 import { TokenStatusChip } from '../components/StatusChip';
 import type { ToastMessage } from '../components/Toast';
 import { WaitTimePrediction } from '../components/WaitTimePrediction';
+import { SponsoredAdCard } from '../components/SponsoredAdCard';
 import { NotificationCentre } from '../components/NotificationCentre';
 import { LanguageSwitcher, useLanguage } from '../context/LanguageContext';
 import { STRINGS } from '../i18n/en';
-import type { TokenDetail, TokenStatus } from '../types';
+import type { AdvertisementCustomer, TokenDetail, TokenStatus } from '../types';
 import { playChime, playMessageRingtone, triggerVibration, unlockAudio } from '../utils/sound';
 
 function stepIndexForStatus(status: TokenStatus): number {
@@ -39,6 +40,14 @@ function stepIndexForStatus(status: TokenStatus): number {
       return 4;
     default:
       return 0;
+  }
+}
+
+async function recordAdClickSilently(advertisementId: number, tokenId: number): Promise<void> {
+  try {
+    await api.recordAdClick(advertisementId, tokenId);
+  } catch {
+    return;
   }
 }
 
@@ -91,6 +100,62 @@ export function TokenStatusPage({
 
   const { data: token, loading, error, offline, lastUpdated, refresh, setData } =
     usePolling<TokenDetail>(fetchToken, 3000);
+
+  const [sponsoredAds, setSponsoredAds] = useState<AdvertisementCustomer[]>([]);
+  const firedAdImpressionsRef = useRef<Set<string>>(new Set());
+  const lastAdIdsRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    if (!token || token.status !== 'waiting') {
+      setSponsoredAds([]);
+      return;
+    }
+
+    let active = true;
+    const loadAds = async () => {
+      try {
+        const ads = await api.getEligibleAds(token.id);
+        if (!active) return;
+        const visible = ads.slice(0, 2);
+        const visibleIds = visible.map((ad) => ad.id);
+        const sameAds =
+          lastAdIdsRef.current.length === visibleIds.length &&
+          visibleIds.every((id, index) => id === lastAdIdsRef.current[index]);
+        if (!sameAds) {
+          lastAdIdsRef.current = visibleIds;
+          setSponsoredAds(visible);
+        }
+        for (const ad of visible) {
+          const dedupeKey = `imp:${ad.id}:${token.id}`;
+          if (firedAdImpressionsRef.current.has(dedupeKey)) continue;
+          try {
+            await api.recordAdImpression(ad.id, token.id);
+            firedAdImpressionsRef.current.add(dedupeKey);
+          } catch {
+            firedAdImpressionsRef.current.delete(dedupeKey);
+          }
+        }
+      } catch {
+        if (active) setSponsoredAds([]);
+      }
+    };
+
+    void loadAds();
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void loadAds();
+    }, 30000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, [token?.id, token?.status]);
+
+  const handleAdClick = (ad: AdvertisementCustomer) => {
+    if (token) {
+      void recordAdClickSilently(ad.id, token.id);
+    }
+    window.open(ad.destination_url, '_blank', 'noopener,noreferrer');
+  };
 
   // Save active token ID for refresh recovery; trigger sound/vibration/browser notification on state transitions
   useEffect(() => {
@@ -501,6 +566,20 @@ export function TokenStatusPage({
           tokenStatus={token.status}
           counterId={token.counter_id}
         />
+
+        {token.status === 'waiting' && sponsoredAds.length > 0 && (
+          <section aria-label={STRINGS.ads.sectionTitle} className="space-y-3">
+            <div className="flex items-center justify-between px-1">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#1D4ED8]">
+                {STRINGS.ads.sectionTitle}
+              </p>
+              <p className="text-[11px] font-medium text-[#94A3B8]">{STRINGS.ads.advertisement}</p>
+            </div>
+            {sponsoredAds.map((ad) => (
+              <SponsoredAdCard key={ad.id} ad={ad} onOpen={handleAdClick} />
+            ))}
+          </section>
+        )}
 
         {/* In-App & Browser Push Notification Centre */}
         <NotificationCentre
