@@ -190,13 +190,15 @@ export interface DisplayData {
   updated_at: string;
 }
 
-export type AuthRole = 'operator' | 'admin' | 'display';
+export type AuthRole = 'operator' | 'admin' | 'display' | 'bank_manager';
 
 export interface AuthUser {
   username: string;
   role: AuthRole;
   display_name: string;
   allowed_roles: AuthRole[];
+  bank_id?: number | null;
+  bank_name?: string | null;
 }
 
 export interface LoginResponse {
@@ -346,10 +348,23 @@ export interface NotificationAnalytics {
 }
 
 export type AdCategory = 'savings' | 'fixed_deposit' | 'credit_card' | 'loan' | 'bank_service';
-export type AdStatus = 'active' | 'inactive';
+export type AdStatus =
+  | 'draft'
+  | 'pending_approval'
+  | 'approved'
+  | 'rejected'
+  | 'active'
+  | 'paused'
+  | 'completed'
+  | 'inactive';
+export type AdApprovalStatus = 'pending_approval' | 'approved' | 'rejected';
+export type InvoiceStatus = 'unpaid' | 'pending' | 'paid' | 'overdue' | 'cancelled';
 
 export interface Advertisement {
   id: number;
+  bank_id?: number | null;
+  bank_name?: string | null;
+  campaign_name?: string | null;
   title: string;
   description: string;
   image_url: string | null;
@@ -358,17 +373,26 @@ export interface Advertisement {
   start_date: string;
   end_date: string;
   status: AdStatus;
+  approval_status: AdApprovalStatus;
+  rejection_reason?: string | null;
+  approved_by?: string | null;
+  approved_at?: string | null;
+  created_by?: string | null;
   target_branch: string | null;
   target_service: string | null;
   impressions: number;
   clicks: number;
   ctr: number;
+  estimated_spend: number;
   created_at: string;
   updated_at: string;
 }
 
 export interface AdvertisementCustomer {
   id: number;
+  bank_id?: number | null;
+  bank_name?: string | null;
+  campaign_name?: string | null;
   title: string;
   description: string;
   image_url: string | null;
@@ -379,6 +403,7 @@ export interface AdvertisementCustomer {
 }
 
 export interface AdvertisementInput {
+  campaign_name?: string | null;
   title: string;
   description: string;
   image_url: string | null;
@@ -396,12 +421,118 @@ export type AdvertisementUpdateInput = Partial<AdvertisementInput>;
 export interface AdOverview {
   total_advertisements: number;
   active_advertisements: number;
+  pending_approvals: number;
   total_impressions: number;
   total_clicks: number;
   overall_ctr: number;
+  total_estimated_spend: number;
 }
 
 export interface AdAnalytics {
   overview: AdOverview;
   campaigns: Advertisement[];
+}
+
+export interface AdvertisingPricing {
+  cpm_rate: number;
+  cpc_rate: number;
+  tax_percent: number;
+  updated_by?: string | null;
+  updated_at: string;
+}
+
+export interface InvoiceCampaignBreakdown {
+  advertisement_id: number;
+  title: string;
+  campaign_name?: string | null;
+  impressions: number;
+  clicks: number;
+  impression_charges: number;
+  click_charges: number;
+  total_charges: number;
+}
+
+export interface AdvertisingPayment {
+  id: number;
+  invoice_id: number;
+  bank_id: number;
+  amount: number;
+  payment_method: string;
+  transaction_id: string;
+  status: string;
+  paid_at: string;
+  recorded_by?: string | null;
+  notes?: string | null;
+}
+
+export interface AdvertisingInvoice {
+  id: number;
+  invoice_number: string;
+  bank_id: number;
+  bank_name: string;
+  billing_month: string;
+  total_impressions: number;
+  total_clicks: number;
+  cpm_rate: number;
+  cpc_rate: number;
+  impression_charges: number;
+  click_charges: number;
+  subtotal: number;
+  tax_percent: number;
+  tax_amount: number;
+  total_amount: number;
+  campaigns: InvoiceCampaignBreakdown[];
+  status: InvoiceStatus;
+  generated_at: string;
+  due_date: string;
+  paid_at?: string | null;
+  payment_reference?: string | null;
+  payments: AdvertisingPayment[];
+}
+
+export interface MonthlyRevenuePoint {
+  billing_month: string;
+  revenue: number;
+  impressions: number;
+  clicks: number;
+}
+
+export interface BankRevenueSummary {
+  bank_id: number;
+  bank_name: string;
+  active_campaigns: number;
+  total_impressions: number;
+  total_clicks: number;
+  total_billed: number;
+  paid_amount: number;
+  outstanding_amount: number;
+}
+
+export interface AdminBillingOverview {
+  pricing: AdvertisingPricing;
+  total_revenue: number;
+  current_month_revenue: number;
+  outstanding_amount: number;
+  paid_invoices_count: number;
+  pending_invoices_count: number;
+  total_impressions: number;
+  total_clicks: number;
+  active_campaigns_count: number;
+  pending_approvals_count: number;
+  monthly_revenue: MonthlyRevenuePoint[];
+  bank_revenue: BankRevenueSummary[];
+}
+
+export interface BankBillingSummary {
+  bank_id: number;
+  bank_name: string;
+  pricing: AdvertisingPricing;
+  active_campaigns: number;
+  total_impressions: number;
+  total_clicks: number;
+  ctr: number;
+  estimated_total_spend: number;
+  current_month_spend: number;
+  outstanding_amount: number;
+  paid_amount: number;
 }

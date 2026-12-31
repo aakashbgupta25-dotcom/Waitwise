@@ -3,10 +3,14 @@ import type {
   AuthUser,
   AdAnalytics,
   AdStatus,
+  AdminBillingOverview,
   Advertisement,
   AdvertisementCustomer,
   AdvertisementInput,
   AdvertisementUpdateInput,
+  AdvertisingInvoice,
+  AdvertisingPricing,
+  BankBillingSummary,
   CounterDetail,
   CounterStatus,
   DashboardData,
@@ -211,17 +215,17 @@ export const api = {
   getNotificationAnalytics: () => request<NotificationAnalytics>('/notifications/analytics'),
   getEligibleAds: (tokenId: number | string) =>
     request<AdvertisementCustomer[]>(`/advertisements/eligible?token_id=${encodeURIComponent(String(tokenId))}`),
-  recordAdImpression: (advertisementId: number, tokenId: number) =>
+  recordAdImpression: (advertisementId: number, tokenId: number, sessionId?: string) =>
     request<{ recorded: boolean; duplicate: boolean }>(`/advertisements/${advertisementId}/impressions`, {
       method: 'POST',
       headers: customerHeaders(tokenId),
-      body: JSON.stringify({ token_id: tokenId }),
+      body: JSON.stringify({ token_id: tokenId, session_id: sessionId }),
     }),
-  recordAdClick: (advertisementId: number, tokenId: number) =>
+  recordAdClick: (advertisementId: number, tokenId: number, sessionId?: string) =>
     request<{ recorded: boolean; duplicate: boolean }>(`/advertisements/${advertisementId}/clicks`, {
       method: 'POST',
       headers: customerHeaders(tokenId),
-      body: JSON.stringify({ token_id: tokenId }),
+      body: JSON.stringify({ token_id: tokenId, session_id: sessionId }),
     }),
   getAdvertisements: () => request<Advertisement[]>('/admin/advertisements'),
   getAdAnalytics: () => request<AdAnalytics>('/admin/advertisements/analytics'),
@@ -242,6 +246,82 @@ export const api = {
     }),
   deleteAdvertisement: (id: number) =>
     request<void>(`/admin/advertisements/${id}`, { method: 'DELETE' }),
+  approveAdvertisement: (id: number) =>
+    request<Advertisement>(`/admin/advertisements/${id}/approve`, { method: 'POST' }),
+  rejectAdvertisement: (id: number, reason: string) =>
+    request<Advertisement>(`/admin/advertisements/${id}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+
+  // Bank Manager Ads
+  getBankAdvertisements: () => request<Advertisement[]>('/advertisements'),
+  createBankAdvertisement: (payload: AdvertisementInput) =>
+    request<Advertisement>('/advertisements', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateBankAdvertisement: (id: number, payload: AdvertisementUpdateInput) =>
+    request<Advertisement>(`/advertisements/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  submitBankAdvertisement: (id: number) =>
+    request<Advertisement>(`/advertisements/${id}/submit`, { method: 'POST' }),
+  setBankAdvertisementStatus: (id: number, status: AdStatus) =>
+    request<Advertisement>(`/advertisements/${id}/status`, {
+      method: 'POST',
+      body: JSON.stringify({ status }),
+    }),
+  deleteBankAdvertisement: (id: number) =>
+    request<void>(`/advertisements/${id}`, { method: 'DELETE' }),
+
+  // Billing & Invoices
+  getAdminBillingOverview: () => request<AdminBillingOverview>('/admin/billing/overview'),
+  getAdminInvoices: () => request<AdvertisingInvoice[]>('/admin/billing/invoices'),
+  updateBillingPricing: (payload: { cpm_rate: number; cpc_rate: number; tax_percent: number }) =>
+    request<AdvertisingPricing>('/admin/billing/pricing', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  generateMonthlyInvoices: (payload: { billing_month: string; bank_id?: number }) =>
+    request<{
+      billing_month: string;
+      generated_count: number;
+      skipped_bank_ids: number[];
+      invoices: AdvertisingInvoice[];
+    }>('/admin/billing/generate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  markInvoicePaid: (
+    invoiceId: number,
+    payload: { transaction_id: string; paid_date?: string; notes?: string }
+  ) =>
+    request<AdvertisingInvoice>(`/admin/billing/invoices/${invoiceId}/mark-paid`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getBankBillingSummary: () => request<BankBillingSummary>('/billing/summary'),
+  getBankInvoices: () => request<AdvertisingInvoice[]>('/billing/invoices'),
+  downloadInvoicePdf: async (invoiceId: number, invoiceNumber: string) => {
+    const token = getStoredAuthToken();
+    const res = await fetch(`${API_BASE}/billing/invoices/${invoiceId}/download`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      throw new ApiError(`Unable to download invoice (${res.status})`, res.status);
+    }
+    const blob = await res.blob();
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${invoiceNumber}.pdf`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.URL.revokeObjectURL(url);
+  },
 };
 
 export function usePolling<T>(fetcher: () => Promise<T>, intervalMs = 3000) {

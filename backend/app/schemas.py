@@ -24,8 +24,42 @@ def _validate_http_url(value: Optional[str], field_name: str) -> Optional[str]:
     return cleaned
 
 
+def _validate_image_url(value: Optional[str], field_name: str) -> Optional[str]:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if cleaned.startswith("data:image/"):
+        allowed_prefixes = (
+            "data:image/png;base64,",
+            "data:image/jpeg;base64,",
+            "data:image/jpg;base64,",
+            "data:image/webp;base64,",
+        )
+        if not cleaned.lower().startswith(allowed_prefixes):
+            raise ValueError(f"{field_name} only supports PNG, JPEG, or WEBP data URLs")
+        if len(cleaned) > 650_000:
+            raise ValueError(f"{field_name} uploaded image is too large (max ~450KB)")
+        if any(ch.isspace() for ch in cleaned):
+            raise ValueError(f"{field_name} contains whitespace")
+        return cleaned
+    return _validate_http_url(cleaned, field_name)
+
+
 AdCategory = Literal["savings", "fixed_deposit", "credit_card", "loan", "bank_service"]
-AdStatus = Literal["active", "inactive"]
+AdStatus = Literal[
+    "draft",
+    "pending_approval",
+    "approved",
+    "rejected",
+    "active",
+    "paused",
+    "completed",
+    "inactive",
+]
+AdApprovalStatus = Literal["pending_approval", "approved", "rejected"]
+InvoiceStatus = Literal["unpaid", "pending", "paid", "overdue", "cancelled"]
 
 
 class ServiceBase(BaseModel):
@@ -273,9 +307,11 @@ class LoginRequest(BaseModel):
 
 class AuthUserOut(BaseModel):
     username: str
-    role: Literal["operator", "admin", "display"]
+    role: Literal["operator", "admin", "display", "bank_manager"]
     display_name: str
     allowed_roles: List[str]
+    bank_id: Optional[int] = None
+    bank_name: Optional[str] = None
 
 
 class LoginResponse(BaseModel):
@@ -441,26 +477,33 @@ class NotificationAnalyticsOut(BaseModel):
 class AdvertisementCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    campaign_name: Optional[str] = Field(None, max_length=120)
     title: str = Field(..., min_length=3, max_length=120)
     description: str = Field(..., min_length=10, max_length=500)
-    image_url: Optional[str] = Field(None, max_length=1024)
+    image_url: Optional[str] = Field(None, max_length=700_000)
     destination_url: str = Field(..., min_length=8, max_length=1024)
     category: AdCategory
     start_date: date
     end_date: date
-    status: AdStatus = "inactive"
+    status: AdStatus = "draft"
+    bank_id: Optional[int] = None
     target_branch: Optional[str] = Field(None, max_length=120)
     target_service: Optional[str] = Field(None, max_length=8)
 
-    @field_validator("title", "description", "target_branch", "target_service", mode="before")
+    @field_validator("campaign_name", "title", "description", "target_branch", "target_service", mode="before")
     @classmethod
     def _strip_text(cls, value):
         return value.strip() if isinstance(value, str) else value
 
-    @field_validator("destination_url", "image_url")
+    @field_validator("destination_url")
     @classmethod
     def _validate_url(cls, value):
         return _validate_http_url(value, "URL")
+
+    @field_validator("image_url")
+    @classmethod
+    def _validate_img_url(cls, value):
+        return _validate_image_url(value, "Image URL")
 
     @field_validator("target_service")
     @classmethod
@@ -479,9 +522,10 @@ class AdvertisementCreate(BaseModel):
 class AdvertisementUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    campaign_name: Optional[str] = Field(None, max_length=120)
     title: Optional[str] = Field(None, min_length=3, max_length=120)
     description: Optional[str] = Field(None, min_length=10, max_length=500)
-    image_url: Optional[str] = Field(None, max_length=1024)
+    image_url: Optional[str] = Field(None, max_length=700_000)
     destination_url: Optional[str] = Field(None, min_length=8, max_length=1024)
     category: Optional[AdCategory] = None
     start_date: Optional[date] = None
@@ -490,15 +534,20 @@ class AdvertisementUpdate(BaseModel):
     target_branch: Optional[str] = Field(None, max_length=120)
     target_service: Optional[str] = Field(None, max_length=8)
 
-    @field_validator("title", "description", "target_branch", "target_service", mode="before")
+    @field_validator("campaign_name", "title", "description", "target_branch", "target_service", mode="before")
     @classmethod
     def _strip_text(cls, value):
         return value.strip() if isinstance(value, str) else value
 
-    @field_validator("destination_url", "image_url")
+    @field_validator("destination_url")
     @classmethod
     def _validate_url(cls, value):
         return _validate_http_url(value, "URL")
+
+    @field_validator("image_url")
+    @classmethod
+    def _validate_img_url(cls, value):
+        return _validate_image_url(value, "Image URL")
 
     @field_validator("target_service")
     @classmethod
@@ -507,7 +556,7 @@ class AdvertisementUpdate(BaseModel):
 
     @model_validator(mode="after")
     def _reject_null_required_fields(self):
-        nullable_fields = {"image_url", "target_branch", "target_service"}
+        nullable_fields = {"campaign_name", "image_url", "target_branch", "target_service"}
         for field in self.model_fields_set:
             if field not in nullable_fields and getattr(self, field) is None:
                 raise ValueError(f"{field} cannot be null")
@@ -518,8 +567,15 @@ class AdStatusUpdate(BaseModel):
     status: AdStatus
 
 
+class AdRejectRequest(BaseModel):
+    reason: str = Field(..., min_length=3, max_length=500)
+
+
 class AdvertisementOut(BaseModel):
     id: int
+    bank_id: Optional[int] = None
+    bank_name: Optional[str] = None
+    campaign_name: Optional[str] = None
     title: str
     description: str
     image_url: Optional[str] = None
@@ -528,11 +584,17 @@ class AdvertisementOut(BaseModel):
     start_date: date
     end_date: date
     status: str
+    approval_status: str = "approved"
+    rejection_reason: Optional[str] = None
+    approved_by: Optional[str] = None
+    approved_at: Optional[datetime] = None
+    created_by: Optional[str] = None
     target_branch: Optional[str] = None
     target_service: Optional[str] = None
     impressions: int = 0
     clicks: int = 0
     ctr: float = 0.0
+    estimated_spend: float = 0.0
     created_at: datetime
     updated_at: datetime
 
@@ -541,6 +603,9 @@ class AdvertisementOut(BaseModel):
 
 class AdvertisementCustomerOut(BaseModel):
     id: int
+    bank_id: Optional[int] = None
+    bank_name: Optional[str] = None
+    campaign_name: Optional[str] = None
     title: str
     description: str
     image_url: Optional[str] = None
@@ -554,16 +619,144 @@ class AdvertisementCustomerOut(BaseModel):
 
 class AdEngagementRequest(BaseModel):
     token_id: int = Field(..., ge=1)
+    session_id: Optional[str] = Field(None, max_length=120)
 
 
 class AdOverviewOut(BaseModel):
     total_advertisements: int
     active_advertisements: int
+    pending_approvals: int = 0
     total_impressions: int
     total_clicks: int
     overall_ctr: float
+    total_estimated_spend: float = 0.0
 
 
 class AdAnalyticsOut(BaseModel):
     overview: AdOverviewOut
     campaigns: List[AdvertisementOut]
+
+
+class AdvertisingPricingOut(BaseModel):
+    cpm_rate: float
+    cpc_rate: float
+    tax_percent: float
+    updated_by: Optional[str] = None
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class AdvertisingPricingUpdate(BaseModel):
+    cpm_rate: float = Field(..., ge=0, le=100000)
+    cpc_rate: float = Field(..., ge=0, le=10000)
+    tax_percent: float = Field(0.0, ge=0, le=50)
+
+
+class InvoiceCampaignBreakdown(BaseModel):
+    advertisement_id: int
+    title: str
+    campaign_name: Optional[str] = None
+    impressions: int
+    clicks: int
+    impression_charges: float
+    click_charges: float
+    total_charges: float
+
+
+class AdvertisingPaymentOut(BaseModel):
+    id: int
+    invoice_id: int
+    bank_id: int
+    amount: float
+    payment_method: str
+    transaction_id: str
+    status: str
+    paid_at: datetime
+    recorded_by: Optional[str] = None
+    notes: Optional[str] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class AdvertisingInvoiceOut(BaseModel):
+    id: int
+    invoice_number: str
+    bank_id: int
+    bank_name: str
+    billing_month: str
+    total_impressions: int
+    total_clicks: int
+    cpm_rate: float
+    cpc_rate: float
+    impression_charges: float
+    click_charges: float
+    subtotal: float
+    tax_percent: float
+    tax_amount: float
+    total_amount: float
+    campaigns: List[InvoiceCampaignBreakdown] = Field(default_factory=list)
+    status: str
+    generated_at: datetime
+    due_date: date
+    paid_at: Optional[datetime] = None
+    payment_reference: Optional[str] = None
+    payments: List[AdvertisingPaymentOut] = Field(default_factory=list)
+
+
+class InvoiceGenerateRequest(BaseModel):
+    billing_month: str = Field(..., pattern=r"^\d{4}-\d{2}$")
+    bank_id: Optional[int] = None
+
+
+class InvoiceMarkPaidRequest(BaseModel):
+    transaction_id: str = Field(..., min_length=3, max_length=120)
+    paid_date: Optional[date] = None
+    notes: Optional[str] = Field(None, max_length=500)
+
+
+class MonthlyRevenuePoint(BaseModel):
+    billing_month: str
+    revenue: float
+    impressions: int
+    clicks: int
+
+
+class BankRevenueSummary(BaseModel):
+    bank_id: int
+    bank_name: str
+    active_campaigns: int
+    total_impressions: int
+    total_clicks: int
+    total_billed: float
+    paid_amount: float
+    outstanding_amount: float
+
+
+class AdminBillingOverviewOut(BaseModel):
+    pricing: AdvertisingPricingOut
+    total_revenue: float
+    current_month_revenue: float
+    outstanding_amount: float
+    paid_invoices_count: int
+    pending_invoices_count: int
+    total_impressions: int
+    total_clicks: int
+    active_campaigns_count: int
+    pending_approvals_count: int
+    monthly_revenue: List[MonthlyRevenuePoint] = Field(default_factory=list)
+    bank_revenue: List[BankRevenueSummary] = Field(default_factory=list)
+
+
+class BankBillingSummaryOut(BaseModel):
+    bank_id: int
+    bank_name: str
+    pricing: AdvertisingPricingOut
+    active_campaigns: int
+    total_impressions: int
+    total_clicks: int
+    ctr: float
+    estimated_total_spend: float
+    current_month_spend: float
+    outstanding_amount: float
+    paid_amount: float

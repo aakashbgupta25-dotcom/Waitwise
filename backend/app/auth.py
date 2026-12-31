@@ -21,6 +21,7 @@ ROLE_PERMISSIONS: Dict[str, Set[str]] = {
     "admin": {"admin", "operator", "display"},
     "operator": {"operator", "display"},
     "display": {"display"},
+    "bank_manager": {"bank_manager"},
 }
 
 
@@ -29,6 +30,8 @@ class AuthUser:
     username: str
     role: str
     display_name: str
+    bank_id: Optional[int] = None
+    bank_name: Optional[str] = None
 
 
 def _hash_password(password: str, salt: str) -> str:
@@ -56,6 +59,22 @@ _USERS_DB: Dict[str, dict] = {
         "salt": "cg-tv-salt",
         "password_hash": _hash_password(os.getenv("CROWDGUARD_DISPLAY_PASS", "display123"), "cg-tv-salt"),
     },
+    "bank_civic": {
+        "role": "bank_manager",
+        "display_name": "Civic Central Bank Manager",
+        "bank_id": 1,
+        "bank_name": "Civic Central Bank",
+        "salt": "cg-bank1-salt",
+        "password_hash": _hash_password(os.getenv("WAITWISE_BANK_PASS", "bank123"), "cg-bank1-salt"),
+    },
+    "bank_metro": {
+        "role": "bank_manager",
+        "display_name": "Metro National Bank Manager",
+        "bank_id": 2,
+        "bank_name": "Metro National Bank",
+        "salt": "cg-bank2-salt",
+        "password_hash": _hash_password(os.getenv("WAITWISE_BANK_PASS", "bank123"), "cg-bank2-salt"),
+    },
 }
 
 
@@ -67,7 +86,13 @@ def authenticate_user(username: str, password: str) -> Optional[AuthUser]:
     candidate = _hash_password(password, rec["salt"])
     if not hmac.compare_digest(candidate, rec["password_hash"]):
         return None
-    return AuthUser(username=key, role=rec["role"], display_name=rec["display_name"])
+    return AuthUser(
+        username=key,
+        role=rec["role"],
+        display_name=rec["display_name"],
+        bank_id=rec.get("bank_id"),
+        bank_name=rec.get("bank_name"),
+    )
 
 
 def create_access_token(user: AuthUser) -> str:
@@ -75,6 +100,8 @@ def create_access_token(user: AuthUser) -> str:
         "sub": user.username,
         "role": user.role,
         "name": user.display_name,
+        "bank_id": user.bank_id,
+        "bank_name": user.bank_name,
         "exp": int(time.time()) + TOKEN_TTL_SECONDS,
     }
     raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
@@ -111,6 +138,8 @@ def verify_access_token(token: str) -> AuthUser:
         username=str(data["sub"]),
         role=str(data["role"]),
         display_name=str(data.get("name", data["sub"])),
+        bank_id=data.get("bank_id"),
+        bank_name=data.get("bank_name"),
     )
 
 

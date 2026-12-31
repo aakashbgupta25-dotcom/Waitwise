@@ -27,6 +27,8 @@ export function LoginPage({
     if (!user) return;
     if (user.allowed_roles.includes('admin')) {
       navigate(redirectParam, { replace: true });
+    } else if (user.role === 'bank_manager') {
+      navigate('/bank/advertisements', { replace: true });
     } else if (user.role === 'operator') {
       navigate('/operator', { replace: true });
     } else {
@@ -44,6 +46,8 @@ export function LoginPage({
       onToast(`Signed in as ${signedIn.display_name}`, 'success');
       if (signedIn.allowed_roles.includes('admin')) {
         navigate(redirectParam, { replace: true });
+      } else if (signedIn.role === 'bank_manager') {
+        navigate('/bank/advertisements', { replace: true });
       } else if (signedIn.role === 'operator') {
         navigate('/operator', { replace: true });
       } else {
@@ -152,6 +156,18 @@ export function LoginPage({
             >
               <span className="font-semibold text-[#0F172A]">Operations Portal (All 3 views)</span>
               <span className="font-mono text-[#475569]">admin / admin123</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setUsername('bank_civic');
+                setPassword('bank123');
+                setError(null);
+              }}
+              className="mt-2 flex w-full items-center justify-between rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-left text-xs hover:border-[#1D4ED8]"
+            >
+              <span className="font-semibold text-[#0F172A]">Bank Manager (Civic Central Bank)</span>
+              <span className="font-mono text-[#475569]">bank_civic / bank123</span>
             </button>
           </div>
 

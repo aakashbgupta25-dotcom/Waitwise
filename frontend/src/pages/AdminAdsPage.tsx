@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowUpRight,
+  CheckCircle2,
   Eye,
   Megaphone,
   MousePointerClick,
@@ -12,8 +13,10 @@ import {
   Trash2,
   TrendingUp,
   X,
+  XCircle,
 } from 'lucide-react';
 import { api, usePolling } from '../api/client';
+import { AdminBillingPanel } from '../components/AdminBillingPanel';
 import { AdminLayout } from '../components/AdminLayout';
 import type { ToastMessage } from '../components/Toast';
 import { STRINGS } from '../i18n/en';
@@ -508,9 +511,12 @@ export function AdminAdsPage({
 }: {
   onToast: (msg: string, tone?: ToastMessage['tone']) => void;
 }) {
+  const [activeTab, setActiveTab] = useState<'campaigns' | 'billing'>('campaigns');
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Advertisement | null>(null);
   const [deleting, setDeleting] = useState<Advertisement | null>(null);
+  const [rejecting, setRejecting] = useState<Advertisement | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
   const [saving, setSaving] = useState(false);
   const [togglingId, setTogglingId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
@@ -608,6 +614,38 @@ export function AdminAdsPage({
     }
   };
 
+  const handleApprove = async (ad: Advertisement) => {
+    setTogglingId(ad.id);
+    try {
+      await api.approveAdvertisement(ad.id);
+      onToast(`Approved "${ad.title}" and set active.`, 'success');
+      await Promise.all([refresh(), refreshAnalytics()]);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to approve advertisement', 'error');
+    } finally {
+      setTogglingId(null);
+    }
+  };
+
+  const handleReject = async () => {
+    if (!rejecting || rejectReason.trim().length < 3) {
+      onToast('Please enter a rejection reason (at least 3 characters).', 'error');
+      return;
+    }
+    setTogglingId(rejecting.id);
+    try {
+      await api.rejectAdvertisement(rejecting.id, rejectReason.trim());
+      onToast(`Rejected "${rejecting.title}".`, 'info');
+      setRejecting(null);
+      setRejectReason('');
+      await Promise.all([refresh(), refreshAnalytics()]);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to reject advertisement', 'error');
+    } finally {
+      setTogglingId(null);
+    }
+  };
+
   return (
     <AdminLayout>
       <div className="mx-auto max-w-6xl space-y-6">
@@ -643,6 +681,36 @@ export function AdminAdsPage({
             {error}
           </div>
         )}
+
+        <div className="flex gap-2 border-b border-[#E2E8F0]">
+          <button
+            type="button"
+            onClick={() => setActiveTab('campaigns')}
+            className={`px-4 py-2.5 text-sm font-semibold border-b-2 transition-colors ${
+              activeTab === 'campaigns'
+                ? 'border-[#1D4ED8] text-[#1D4ED8]'
+                : 'border-transparent text-[#475569] hover:text-[#0F172A]'
+            }`}
+          >
+            Campaigns & Approvals ({ads?.length ?? 0})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('billing')}
+            className={`px-4 py-2.5 text-sm font-semibold border-b-2 transition-colors ${
+              activeTab === 'billing'
+                ? 'border-[#1D4ED8] text-[#1D4ED8]'
+                : 'border-transparent text-[#475569] hover:text-[#0F172A]'
+            }`}
+          >
+            Revenue, Pricing & Billing
+          </button>
+        </div>
+
+        {activeTab === 'billing' ? (
+          <AdminBillingPanel onToast={onToast} />
+        ) : (
+          <>
 
         <section className="rounded-xl border border-[#E2E8F0] bg-white p-4 card-shadow sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -719,6 +787,21 @@ export function AdminAdsPage({
                         <span className="rounded bg-[#EFF6FF] px-2 py-1 text-[11px] font-semibold text-[#1D4ED8]">
                           {STRINGS.ads.categoryLabels[ad.category]}
                         </span>
+                        {ad.bank_name && (
+                          <span className="rounded bg-[#F8FAFC] border border-[#E2E8F0] px-2 py-1 text-[11px] font-medium text-[#475569]">
+                            {ad.bank_name}
+                          </span>
+                        )}
+                        {ad.approval_status === 'pending_approval' && (
+                          <span className="rounded-full bg-[#FEF3C7] px-2 py-1 text-[11px] font-semibold text-[#B45309]">
+                            Pending Approval
+                          </span>
+                        )}
+                        {ad.approval_status === 'rejected' && (
+                          <span className="rounded-full bg-[#FEE2E2] px-2 py-1 text-[11px] font-semibold text-[#B91C1C]">
+                            Rejected
+                          </span>
+                        )}
                       </div>
                       <h3 className="mt-2 truncate text-sm font-bold text-[#0F172A]">{ad.title}</h3>
                       <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-[#475569]">
@@ -778,7 +861,32 @@ export function AdminAdsPage({
                     </div>
                   </div>
 
-                  <div className="mt-3 flex gap-2">
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {ad.approval_status === 'pending_approval' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void handleApprove(ad)}
+                          disabled={togglingId === ad.id}
+                          className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1 rounded-lg bg-[#15803D] px-3 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRejecting(ad);
+                            setRejectReason('');
+                          }}
+                          disabled={togglingId === ad.id}
+                          className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1 rounded-lg border border-[#FECACA] bg-white px-3 text-xs font-semibold text-[#B91C1C] hover:bg-[#FEF2F2] disabled:opacity-50"
+                        >
+                          <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                          Reject
+                        </button>
+                      </>
+                    )}
                     <button
                       type="button"
                       onClick={() => void handleToggleStatus(ad)}
@@ -812,7 +920,47 @@ export function AdminAdsPage({
             </div>
           )}
         </section>
+          </>
+        )}
       </div>
+
+      {rejecting && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-4 sm:items-center"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl space-y-4">
+            <h3 className="text-lg font-bold text-[#0F172A]">Reject Advertisement</h3>
+            <p className="text-xs text-[#475569]">
+              Provide a reason for rejecting <strong>{rejecting.title}</strong>. The bank manager will see this feedback.
+            </p>
+            <textarea
+              rows={3}
+              value={rejectReason}
+              onChange={(e) => setRejectReason(e.target.value)}
+              placeholder="e.g., Destination URL must link to an official bank offer page."
+              className="w-full rounded-lg border border-[#E2E8F0] p-3 text-sm"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setRejecting(null)}
+                className="min-h-[40px] rounded-lg border border-[#E2E8F0] px-4 text-sm font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleReject()}
+                className="min-h-[40px] rounded-lg bg-[#B91C1C] px-4 text-sm font-semibold text-white"
+              >
+                Reject Campaign
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {formOpen && (
         <AdFormModal

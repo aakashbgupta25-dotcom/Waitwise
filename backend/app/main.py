@@ -3,10 +3,11 @@ from contextlib import asynccontextmanager
 from datetime import timedelta
 import socket
 from typing import List, Optional
-from fastapi import Depends, FastAPI, Header, HTTPException, Security
+from fastapi import Depends, FastAPI, Header, HTTPException, Response, Security
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy import func, inspect, or_, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from .auth import (
@@ -21,12 +22,27 @@ from .auth import (
     verify_access_token,
     verify_customer_access_token,
 )
+from .billing import (
+    build_admin_billing_overview,
+    build_bank_billing_summary,
+    calculate_charges,
+    generate_monthly_invoices,
+    get_or_create_pricing,
+    invoice_to_out,
+    mark_invoice_paid,
+    render_invoice_pdf,
+    update_pricing,
+)
 from .database import Base, SessionLocal, engine, get_db
 from .forecast import compute_forecast
 from .heatmap import build_heatmap
 from .models import (
     Advertisement,
     AdvertisementEvent,
+    AdvertisingInvoice,
+    AdvertisingPayment,
+    AdvertisingPricing,
+    Bank,
     Counter,
     CounterService,
     Event,
@@ -74,13 +90,19 @@ from .schemas import (
     AdAnalyticsOut,
     AdEngagementRequest,
     AdOverviewOut,
+    AdRejectRequest,
     AdStatusUpdate,
+    AdminBillingOverviewOut,
     AdvertisementCreate,
     AdvertisementCustomerOut,
     AdvertisementOut,
     AdvertisementUpdate,
+    AdvertisingInvoiceOut,
+    AdvertisingPricingOut,
+    AdvertisingPricingUpdate,
     AlertOut,
     AuthUserOut,
+    BankBillingSummaryOut,
     CounterCreate,
     CounterDetailOut,
     CounterPatch,
@@ -90,6 +112,8 @@ from .schemas import (
     EligibleCounterOption,
     ForecastOut,
     HeatmapOut,
+    InvoiceGenerateRequest,
+    InvoiceMarkPaidRequest,
     LoginRequest,
     LoginResponse,
     NoShowSettingsOut,
@@ -134,6 +158,32 @@ def _ensure_schema_columns():
                 conn.execute(text("ALTER TABLE tokens ADD COLUMN no_show_reason VARCHAR(160)"))
             if "last_notified_wait_minutes" not in cols:
                 conn.execute(text("ALTER TABLE tokens ADD COLUMN last_notified_wait_minutes FLOAT"))
+    if "advertisements" in inspector.get_table_names():
+        ad_cols = {c["name"] for c in inspector.get_columns("advertisements")}
+        with engine.begin() as conn:
+            if "bank_id" not in ad_cols:
+                conn.execute(text("ALTER TABLE advertisements ADD COLUMN bank_id INTEGER"))
+            if "campaign_name" not in ad_cols:
+                conn.execute(text("ALTER TABLE advertisements ADD COLUMN campaign_name VARCHAR(120)"))
+            if "approval_status" not in ad_cols:
+                conn.execute(text("ALTER TABLE advertisements ADD COLUMN approval_status VARCHAR(30) NOT NULL DEFAULT 'approved'"))
+            if "rejection_reason" not in ad_cols:
+                conn.execute(text("ALTER TABLE advertisements ADD COLUMN rejection_reason TEXT"))
+            if "approved_by" not in ad_cols:
+                conn.execute(text("ALTER TABLE advertisements ADD COLUMN approved_by VARCHAR(80)"))
+            if "approved_at" not in ad_cols:
+                conn.execute(text("ALTER TABLE advertisements ADD COLUMN approved_at DATETIME"))
+            if "created_by" not in ad_cols:
+                conn.execute(text("ALTER TABLE advertisements ADD COLUMN created_by VARCHAR(80)"))
+    if "advertisement_events" in inspector.get_table_names():
+        ev_cols = {c["name"] for c in inspector.get_columns("advertisement_events")}
+        with engine.begin() as conn:
+            if "bank_id" not in ev_cols:
+                conn.execute(text("ALTER TABLE advertisement_events ADD COLUMN bank_id INTEGER"))
+            if "token_id" not in ev_cols:
+                conn.execute(text("ALTER TABLE advertisement_events ADD COLUMN token_id INTEGER"))
+            if "session_id" not in ev_cols:
+                conn.execute(text("ALTER TABLE advertisement_events ADD COLUMN session_id VARCHAR(120)"))
 
 
 async def _no_show_expiry_loop():
@@ -324,6 +374,8 @@ def _ad_stats(db: Session, ads: List[Advertisement]) -> List[AdvertisementOut]:
     if not ads:
         return []
     ids = [ad.id for ad in ads]
+    pricing = get_or_create_pricing(db)
+    banks = {b.id: b.name for b in db.query(Bank).all()}
     rows = (
         db.query(AdvertisementEvent.advertisement_id, AdvertisementEvent.event_type, func.count())
         .filter(AdvertisementEvent.advertisement_id.in_(ids))
@@ -343,9 +395,13 @@ def _ad_stats(db: Session, ads: List[Advertisement]) -> List[AdvertisementOut]:
         bucket = counts.get(ad.id, {"impressions": 0, "clicks": 0})
         impressions = bucket["impressions"]
         clicks = bucket["clicks"]
+        charges = calculate_charges(impressions, clicks, pricing.cpm_rate, pricing.cpc_rate, 0.0)
         result.append(
             AdvertisementOut(
                 id=ad.id,
+                bank_id=ad.bank_id,
+                bank_name=banks.get(ad.bank_id) if ad.bank_id else None,
+                campaign_name=ad.campaign_name,
                 title=ad.title,
                 description=ad.description,
                 image_url=ad.image_url,
@@ -354,11 +410,17 @@ def _ad_stats(db: Session, ads: List[Advertisement]) -> List[AdvertisementOut]:
                 start_date=ad.start_date,
                 end_date=ad.end_date,
                 status=ad.status,
+                approval_status=ad.approval_status or "approved",
+                rejection_reason=ad.rejection_reason,
+                approved_by=ad.approved_by,
+                approved_at=ad.approved_at,
+                created_by=ad.created_by,
                 target_branch=ad.target_branch,
                 target_service=ad.target_service,
                 impressions=impressions,
                 clicks=clicks,
                 ctr=round((clicks / impressions) * 100, 2) if impressions else 0.0,
+                estimated_spend=charges["subtotal"],
                 created_at=ad.created_at,
                 updated_at=ad.updated_at,
             )
@@ -368,8 +430,9 @@ def _ad_stats(db: Session, ads: List[Advertisement]) -> List[AdvertisementOut]:
 
 def _eligible_ad_query(db: Session, service_code: Optional[str]):
     today = utcnow().date()
-    query = db.query(Advertisement).filter(
+    query = db.query(Advertisement).options(joinedload(Advertisement.bank)).filter(
         Advertisement.status == "active",
+        Advertisement.approval_status == "approved",
         Advertisement.start_date <= today,
         Advertisement.end_date >= today,
         or_(
@@ -394,12 +457,24 @@ def _get_active_ad(db: Session, ad_id: int) -> Advertisement:
     if ad is None:
         raise HTTPException(status_code=404, detail="Advertisement not found")
     today = utcnow().date()
-    if ad.status != "active" or ad.start_date > today or ad.end_date < today:
+    if (
+        ad.status != "active"
+        or ad.approval_status != "approved"
+        or ad.start_date > today
+        or ad.end_date < today
+    ):
         raise HTTPException(status_code=409, detail="Advertisement is not active")
     return ad
 
 
-def _record_ad_event(db: Session, ad: Advertisement, event_type: str, dedupe_key: str) -> bool:
+def _record_ad_event(
+    db: Session,
+    ad: Advertisement,
+    event_type: str,
+    dedupe_key: str,
+    token_id: Optional[int] = None,
+    session_id: Optional[str] = None,
+) -> bool:
     key = dedupe_key.strip()
     if not key:
         raise HTTPException(status_code=422, detail="dedupe_key is required")
@@ -417,13 +492,36 @@ def _record_ad_event(db: Session, ad: Advertisement, event_type: str, dedupe_key
     db.add(
         AdvertisementEvent(
             advertisement_id=ad.id,
+            bank_id=ad.bank_id,
+            token_id=token_id,
+            session_id=session_id,
             event_type=event_type,
             dedupe_key=key,
             created_at=utcnow(),
         )
     )
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return False
     return True
+
+
+def _ad_customer_out(ad: Advertisement) -> AdvertisementCustomerOut:
+    return AdvertisementCustomerOut(
+        id=ad.id,
+        bank_id=ad.bank_id,
+        bank_name=ad.bank.name if ad.bank else None,
+        campaign_name=ad.campaign_name,
+        title=ad.title,
+        description=ad.description,
+        image_url=ad.image_url,
+        destination_url=ad.destination_url,
+        category=ad.category,
+        target_branch=ad.target_branch,
+        target_service=ad.target_service,
+    )
 
 
 @app.get("/health")
@@ -432,6 +530,7 @@ def health_check():
 
 
 @app.get("/advertisements/eligible", response_model=List[AdvertisementCustomerOut])
+@app.get("/advertisements/active", response_model=List[AdvertisementCustomerOut])
 def list_eligible_advertisements(
     token_id: Optional[int] = None,
     db: Session = Depends(get_db),
@@ -449,7 +548,10 @@ def list_eligible_advertisements(
         if token.service is not None:
             service_code = token.service.code
     ads = _eligible_ad_query(db, service_code).all()
-    return [AdvertisementCustomerOut.model_validate(ad) for ad in ads]
+    if token_id is not None and len(ads) > 1:
+        offset = token_id % len(ads)
+        ads = ads[offset:] + ads[:offset]
+    return [_ad_customer_out(ad) for ad in ads]
 
 
 @app.get("/network-info")
@@ -486,6 +588,8 @@ def login(req: LoginRequest):
             role=user.role,  # type: ignore[arg-type]
             display_name=user.display_name,
             allowed_roles=allowed,
+            bank_id=user.bank_id,
+            bank_name=user.bank_name,
         ),
     )
 
@@ -498,6 +602,8 @@ def auth_me(user: AuthUser = Depends(get_current_user)):
         role=user.role,  # type: ignore[arg-type]
         display_name=user.display_name,
         allowed_roles=allowed,
+        bank_id=user.bank_id,
+        bank_name=user.bank_name,
     )
 
 
@@ -1258,7 +1364,7 @@ def reset_demo(
 def create_advertisement(
     req: AdvertisementCreate,
     db: Session = Depends(get_db),
-    _: AuthUser = Depends(require_role("admin")),
+    user: AuthUser = Depends(require_role("admin")),
 ):
     if req.target_service is not None:
         service = db.query(Service).filter(Service.code == req.target_service).first()
@@ -1267,7 +1373,16 @@ def create_advertisement(
                 status_code=400,
                 detail=f"Target service code {req.target_service} does not exist",
             )
-    ad = Advertisement(**req.model_dump())
+    payload = req.model_dump()
+    if payload.get("bank_id") is None:
+        payload["bank_id"] = 1
+    ad = Advertisement(
+        **payload,
+        approval_status="approved",
+        approved_by=user.username,
+        approved_at=utcnow(),
+        created_by=user.username,
+    )
     db.add(ad)
     db.commit()
     db.refresh(ad)
@@ -1292,16 +1407,244 @@ def get_advertisement_analytics(
     campaigns = _ad_stats(db, ads)
     impressions = sum(campaign.impressions for campaign in campaigns)
     clicks = sum(campaign.clicks for campaign in campaigns)
+    spend = round(sum(campaign.estimated_spend for campaign in campaigns), 2)
     return AdAnalyticsOut(
         overview=AdOverviewOut(
             total_advertisements=len(campaigns),
             active_advertisements=sum(1 for campaign in campaigns if campaign.status == "active"),
+            pending_approvals=sum(1 for campaign in campaigns if campaign.approval_status == "pending_approval"),
             total_impressions=impressions,
             total_clicks=clicks,
             overall_ctr=round((clicks / impressions) * 100, 2) if impressions else 0.0,
+            total_estimated_spend=spend,
         ),
         campaigns=campaigns,
     )
+
+
+@app.post("/admin/advertisements/{ad_id}/approve", response_model=AdvertisementOut)
+def approve_advertisement(
+    ad_id: int,
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_role("admin")),
+):
+    ad = db.get(Advertisement, ad_id)
+    if ad is None:
+        raise HTTPException(status_code=404, detail="Advertisement not found")
+    ad.approval_status = "approved"
+    ad.rejection_reason = None
+    ad.approved_by = user.username
+    ad.approved_at = utcnow()
+    if ad.status in ("draft", "pending_approval", "rejected", "approved"):
+        ad.status = "active"
+    ad.updated_at = utcnow()
+    db.commit()
+    db.refresh(ad)
+    return _ad_stats(db, [ad])[0]
+
+
+@app.post("/admin/advertisements/{ad_id}/reject", response_model=AdvertisementOut)
+def reject_advertisement(
+    ad_id: int,
+    req: AdRejectRequest,
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_role("admin")),
+):
+    ad = db.get(Advertisement, ad_id)
+    if ad is None:
+        raise HTTPException(status_code=404, detail="Advertisement not found")
+    ad.approval_status = "rejected"
+    ad.rejection_reason = req.reason.strip()
+    ad.status = "rejected"
+    ad.approved_by = user.username
+    ad.approved_at = utcnow()
+    ad.updated_at = utcnow()
+    db.commit()
+    db.refresh(ad)
+    return _ad_stats(db, [ad])[0]
+
+
+def _require_ad_owner_or_admin(ad: Advertisement, user: AuthUser) -> None:
+    if user.role == "admin":
+        return
+    if user.role == "bank_manager" and user.bank_id is not None and ad.bank_id == user.bank_id:
+        return
+    raise HTTPException(status_code=403, detail="You do not have access to this bank's advertisement")
+
+
+@app.post("/advertisements", response_model=AdvertisementOut, status_code=201)
+def create_bank_advertisement(
+    req: AdvertisementCreate,
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_role("bank_manager", "admin")),
+):
+    if req.target_service is not None:
+        service = db.query(Service).filter(Service.code == req.target_service).first()
+        if service is None:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Target service code {req.target_service} does not exist",
+            )
+    payload = req.model_dump()
+    if user.role == "bank_manager":
+        if user.bank_id is None:
+            raise HTTPException(status_code=403, detail="Bank manager account has no bank assigned")
+        payload["bank_id"] = user.bank_id
+        requested_status = payload.get("status", "draft")
+        if requested_status not in ("draft", "pending_approval"):
+            requested_status = "pending_approval"
+        payload["status"] = requested_status
+        approval_status = "pending_approval"
+        approved_by = None
+        approved_at = None
+    else:
+        payload["bank_id"] = payload.get("bank_id") or 1
+        approval_status = "approved"
+        approved_by = user.username
+        approved_at = utcnow()
+
+    ad = Advertisement(
+        **payload,
+        approval_status=approval_status,
+        approved_by=approved_by,
+        approved_at=approved_at,
+        created_by=user.username,
+    )
+    db.add(ad)
+    db.commit()
+    db.refresh(ad)
+    return _ad_stats(db, [ad])[0]
+
+
+@app.get("/advertisements", response_model=List[AdvertisementOut])
+def list_bank_advertisements(
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_role("bank_manager", "admin")),
+):
+    query = db.query(Advertisement).order_by(Advertisement.id.desc())
+    if user.role == "bank_manager":
+        query = query.filter(Advertisement.bank_id == user.bank_id)
+    ads = query.all()
+    return _ad_stats(db, ads)
+
+
+@app.get("/advertisements/{ad_id}", response_model=AdvertisementOut)
+def get_bank_advertisement(
+    ad_id: int,
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_role("bank_manager", "admin")),
+):
+    ad = db.get(Advertisement, ad_id)
+    if ad is None:
+        raise HTTPException(status_code=404, detail="Advertisement not found")
+    _require_ad_owner_or_admin(ad, user)
+    return _ad_stats(db, [ad])[0]
+
+
+@app.get("/advertisements/{ad_id}/analytics", response_model=AdvertisementOut)
+def get_single_advertisement_analytics(
+    ad_id: int,
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_role("bank_manager", "admin")),
+):
+    ad = db.get(Advertisement, ad_id)
+    if ad is None:
+        raise HTTPException(status_code=404, detail="Advertisement not found")
+    _require_ad_owner_or_admin(ad, user)
+    return _ad_stats(db, [ad])[0]
+
+
+@app.post("/advertisements/{ad_id}/submit", response_model=AdvertisementOut)
+def submit_advertisement_for_approval(
+    ad_id: int,
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_role("bank_manager", "admin")),
+):
+    ad = db.get(Advertisement, ad_id)
+    if ad is None:
+        raise HTTPException(status_code=404, detail="Advertisement not found")
+    _require_ad_owner_or_admin(ad, user)
+    ad.approval_status = "pending_approval"
+    ad.status = "pending_approval"
+    ad.rejection_reason = None
+    ad.updated_at = utcnow()
+    db.commit()
+    db.refresh(ad)
+    return _ad_stats(db, [ad])[0]
+
+
+@app.post("/advertisements/{ad_id}/status", response_model=AdvertisementOut)
+def set_bank_advertisement_status(
+    ad_id: int,
+    req: AdStatusUpdate,
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_role("bank_manager", "admin")),
+):
+    ad = db.get(Advertisement, ad_id)
+    if ad is None:
+        raise HTTPException(status_code=404, detail="Advertisement not found")
+    _require_ad_owner_or_admin(ad, user)
+    if user.role == "bank_manager" and req.status == "active" and ad.approval_status != "approved":
+        raise HTTPException(status_code=400, detail="Only approved advertisements can be activated")
+    ad.status = req.status
+    ad.updated_at = utcnow()
+    db.commit()
+    db.refresh(ad)
+    return _ad_stats(db, [ad])[0]
+
+
+@app.put("/advertisements/{ad_id}", response_model=AdvertisementOut)
+@app.patch("/advertisements/{ad_id}", response_model=AdvertisementOut)
+def update_bank_advertisement(
+    ad_id: int,
+    req: AdvertisementUpdate,
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_role("bank_manager", "admin")),
+):
+    ad = db.get(Advertisement, ad_id)
+    if ad is None:
+        raise HTTPException(status_code=404, detail="Advertisement not found")
+    _require_ad_owner_or_admin(ad, user)
+    changes = req.model_dump(exclude_unset=True)
+    if changes.get("target_service") is not None:
+        service = db.query(Service).filter(Service.code == changes["target_service"]).first()
+        if service is None:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Target service code {changes['target_service']} does not exist",
+            )
+    merged_start = changes.get("start_date", ad.start_date)
+    merged_end = changes.get("end_date", ad.end_date)
+    if merged_end < merged_start:
+        raise HTTPException(status_code=400, detail="end_date must be on or after start_date")
+    if user.role == "bank_manager" and changes.get("status") == "active" and ad.approval_status != "approved":
+        raise HTTPException(status_code=400, detail="Only approved advertisements can be activated")
+    for field, value in changes.items():
+        setattr(ad, field, value)
+    if user.role == "bank_manager" and any(
+        k in changes for k in ("title", "description", "image_url", "destination_url")
+    ):
+        ad.approval_status = "pending_approval"
+        ad.status = "pending_approval"
+        ad.rejection_reason = None
+    ad.updated_at = utcnow()
+    db.commit()
+    db.refresh(ad)
+    return _ad_stats(db, [ad])[0]
+
+
+@app.delete("/advertisements/{ad_id}", status_code=204)
+def delete_bank_advertisement(
+    ad_id: int,
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_role("bank_manager", "admin")),
+):
+    ad = db.get(Advertisement, ad_id)
+    if ad is None:
+        raise HTTPException(status_code=404, detail="Advertisement not found")
+    _require_ad_owner_or_admin(ad, user)
+    db.delete(ad)
+    db.commit()
 
 
 @app.patch("/admin/advertisements/{ad_id}", response_model=AdvertisementOut)
@@ -1365,6 +1708,7 @@ def delete_advertisement(
 
 
 @app.post("/advertisements/{ad_id}/impressions")
+@app.post("/advertisements/{ad_id}/impression")
 def record_ad_impression(
     ad_id: int,
     req: AdEngagementRequest,
@@ -1377,11 +1721,19 @@ def record_ad_impression(
         raise HTTPException(status_code=404, detail="Token not found")
     _authorize_token_notifications(req.token_id, x_customer_token, credentials)
     ad = _get_active_ad(db, ad_id)
-    recorded = _record_ad_event(db, ad, "impression", f"token:{req.token_id}")
+    recorded = _record_ad_event(
+        db,
+        ad,
+        "impression",
+        f"token:{req.token_id}",
+        token_id=req.token_id,
+        session_id=req.session_id,
+    )
     return {"recorded": recorded, "duplicate": not recorded}
 
 
 @app.post("/advertisements/{ad_id}/clicks")
+@app.post("/advertisements/{ad_id}/click")
 def record_ad_click(
     ad_id: int,
     req: AdEngagementRequest,
@@ -1394,8 +1746,187 @@ def record_ad_click(
         raise HTTPException(status_code=404, detail="Token not found")
     _authorize_token_notifications(req.token_id, x_customer_token, credentials)
     ad = _get_active_ad(db, ad_id)
-    recorded = _record_ad_event(db, ad, "click", f"token:{req.token_id}")
+    recorded = _record_ad_event(
+        db,
+        ad,
+        "click",
+        f"token:{req.token_id}",
+        token_id=req.token_id,
+        session_id=req.session_id,
+    )
     return {"recorded": recorded, "duplicate": not recorded}
+
+
+# ---------------------------------------------------------------------------
+# Advertising Pricing, Monthly Billing & Invoices
+# ---------------------------------------------------------------------------
+
+
+@app.get("/admin/billing/pricing", response_model=AdvertisingPricingOut)
+def get_billing_pricing(
+    db: Session = Depends(get_db),
+    _: AuthUser = Depends(require_role("admin", "bank_manager")),
+):
+    return AdvertisingPricingOut.model_validate(get_or_create_pricing(db))
+
+
+@app.put("/admin/billing/pricing", response_model=AdvertisingPricingOut)
+def update_billing_pricing(
+    req: AdvertisingPricingUpdate,
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_role("admin")),
+):
+    row = update_pricing(db, req.cpm_rate, req.cpc_rate, req.tax_percent, user.username)
+    return AdvertisingPricingOut.model_validate(row)
+
+
+@app.get("/admin/billing/overview", response_model=AdminBillingOverviewOut)
+def get_admin_billing_overview(
+    db: Session = Depends(get_db),
+    _: AuthUser = Depends(require_role("admin")),
+):
+    return build_admin_billing_overview(db)
+
+
+@app.get("/admin/billing/invoices", response_model=List[AdvertisingInvoiceOut])
+def list_admin_invoices(
+    db: Session = Depends(get_db),
+    _: AuthUser = Depends(require_role("admin")),
+):
+    invoices = (
+        db.query(AdvertisingInvoice)
+        .options(joinedload(AdvertisingInvoice.bank), joinedload(AdvertisingInvoice.payments))
+        .order_by(AdvertisingInvoice.billing_month.desc(), AdvertisingInvoice.id.desc())
+        .all()
+    )
+    return [invoice_to_out(inv) for inv in invoices]
+
+
+@app.post("/admin/billing/generate")
+def generate_billing_invoices(
+    req: InvoiceGenerateRequest,
+    db: Session = Depends(get_db),
+    _: AuthUser = Depends(require_role("admin")),
+):
+    try:
+        created, skipped = generate_monthly_invoices(db, req.billing_month, bank_id=req.bank_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    created_ids = [c.id for c in created]
+    loaded = (
+        db.query(AdvertisingInvoice)
+        .options(joinedload(AdvertisingInvoice.bank), joinedload(AdvertisingInvoice.payments))
+        .filter(AdvertisingInvoice.id.in_(created_ids))
+        .all()
+        if created_ids
+        else []
+    )
+    return {
+        "billing_month": req.billing_month,
+        "generated_count": len(loaded),
+        "skipped_bank_ids": skipped,
+        "invoices": [invoice_to_out(inv) for inv in loaded],
+    }
+
+
+@app.post("/admin/billing/invoices/{invoice_id}/mark-paid", response_model=AdvertisingInvoiceOut)
+def mark_admin_invoice_paid(
+    invoice_id: int,
+    req: InvoiceMarkPaidRequest,
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_role("admin")),
+):
+    inv = (
+        db.query(AdvertisingInvoice)
+        .options(joinedload(AdvertisingInvoice.bank), joinedload(AdvertisingInvoice.payments))
+        .filter(AdvertisingInvoice.id == invoice_id)
+        .first()
+    )
+    if inv is None:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+    if inv.status == "paid":
+        raise HTTPException(status_code=400, detail="Invoice is already marked as paid")
+    if inv.status == "cancelled":
+        raise HTTPException(status_code=400, detail="Cannot pay a cancelled invoice")
+    updated = mark_invoice_paid(
+        db,
+        inv,
+        transaction_id=req.transaction_id,
+        recorded_by=user.username,
+        paid_date=req.paid_date,
+        notes=req.notes,
+    )
+    return invoice_to_out(updated)
+
+
+@app.get("/billing/summary", response_model=BankBillingSummaryOut)
+def get_bank_billing_summary(
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_role("bank_manager", "admin")),
+):
+    bank_id = user.bank_id or 1
+    return build_bank_billing_summary(db, bank_id)
+
+
+@app.get("/billing/invoices", response_model=List[AdvertisingInvoiceOut])
+def list_billing_invoices(
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_role("bank_manager", "admin")),
+):
+    query = (
+        db.query(AdvertisingInvoice)
+        .options(joinedload(AdvertisingInvoice.bank), joinedload(AdvertisingInvoice.payments))
+        .order_by(AdvertisingInvoice.billing_month.desc(), AdvertisingInvoice.id.desc())
+    )
+    if user.role == "bank_manager":
+        query = query.filter(AdvertisingInvoice.bank_id == user.bank_id)
+    return [invoice_to_out(inv) for inv in query.all()]
+
+
+@app.get("/billing/invoices/{invoice_id}", response_model=AdvertisingInvoiceOut)
+def get_billing_invoice(
+    invoice_id: int,
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_role("bank_manager", "admin")),
+):
+    inv = (
+        db.query(AdvertisingInvoice)
+        .options(joinedload(AdvertisingInvoice.bank), joinedload(AdvertisingInvoice.payments))
+        .filter(AdvertisingInvoice.id == invoice_id)
+        .first()
+    )
+    if inv is None:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+    if user.role == "bank_manager" and inv.bank_id != user.bank_id:
+        raise HTTPException(status_code=403, detail="Access denied for another bank's invoice")
+    return invoice_to_out(inv)
+
+
+@app.get("/billing/invoices/{invoice_id}/download")
+def download_billing_invoice_pdf(
+    invoice_id: int,
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_role("bank_manager", "admin")),
+):
+    inv = (
+        db.query(AdvertisingInvoice)
+        .options(joinedload(AdvertisingInvoice.bank), joinedload(AdvertisingInvoice.payments))
+        .filter(AdvertisingInvoice.id == invoice_id)
+        .first()
+    )
+    if inv is None:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+    if user.role == "bank_manager" and inv.bank_id != user.bank_id:
+        raise HTTPException(status_code=403, detail="Access denied for another bank's invoice")
+    inv_out = invoice_to_out(inv)
+    pdf_bytes = render_invoice_pdf(inv_out)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{inv_out.invoice_number}.pdf"'
+        },
+    )
 
 
 def _authorize_token_notifications(

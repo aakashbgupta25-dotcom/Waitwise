@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Building2, CreditCard, Landmark, Megaphone, PiggyBank, TrendingUp } from 'lucide-react';
 import { STRINGS } from '../i18n/en';
 import type { AdCategory, AdvertisementCustomer } from '../types';
@@ -14,16 +14,71 @@ const CATEGORY_ICONS: Record<AdCategory, typeof Megaphone> = {
 export function SponsoredAdCard({
   ad,
   onOpen,
+  onVisibleImpression,
 }: {
   ad: AdvertisementCustomer;
   onOpen: (ad: AdvertisementCustomer) => void;
+  onVisibleImpression?: (ad: AdvertisementCustomer) => void;
 }) {
   const [imageFailed, setImageFailed] = useState(false);
+  const cardRef = useRef<HTMLElement | null>(null);
+  const onVisibleRef = useRef(onVisibleImpression);
+  onVisibleRef.current = onVisibleImpression;
+  const reportedRef = useRef(false);
+
+  useEffect(() => {
+    reportedRef.current = false;
+    setImageFailed(false);
+  }, [ad.id, ad.image_url]);
+
+  useEffect(() => {
+    const el = cardRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+
+    let timer: number | null = null;
+    const clearTimer = () => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+    };
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        if (entry.isIntersecting && entry.intersectionRatio >= 0.5) {
+          if (!reportedRef.current && timer === null) {
+            timer = window.setTimeout(() => {
+              timer = null;
+              if (!reportedRef.current) {
+                reportedRef.current = true;
+                onVisibleRef.current?.(ad);
+              }
+            }, 1000);
+          }
+        } else {
+          clearTimer();
+        }
+      },
+      { threshold: [0.5] }
+    );
+
+    observer.observe(el);
+    return () => {
+      clearTimer();
+      observer.disconnect();
+    };
+  }, [ad]);
+
   const Icon = CATEGORY_ICONS[ad.category] ?? Megaphone;
   const imageUrl = ad.image_url;
 
   return (
-    <article className="overflow-hidden rounded-2xl border border-[#BFDBFE] bg-white card-shadow">
+    <article
+      ref={cardRef}
+      className="overflow-hidden rounded-2xl border border-[#BFDBFE] bg-white card-shadow"
+    >
       <div className="bg-gradient-to-r from-[#EFF6FF] via-white to-[#ECFEFF] px-4 pt-3">
         <span className="inline-flex items-center gap-1 rounded-full bg-[#1D4ED8] px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-white">
           <Megaphone className="h-3 w-3" aria-hidden="true" />

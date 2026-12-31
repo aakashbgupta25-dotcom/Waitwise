@@ -33,6 +33,7 @@ const STAFF_NAV_LINKS: Array<{
   { to: '/admin/simulation', label: STRINGS.admin.simulation, shortLabel: 'Simulate', icon: FlaskConical, requiredRole: 'admin' },
   { to: '/admin/settings', label: STRINGS.admin.settings, shortLabel: 'Settings', icon: Settings, requiredRole: 'admin' },
   { to: '/admin/advertisements', label: STRINGS.admin.advertisements, shortLabel: 'Ads', icon: Megaphone, requiredRole: 'admin' },
+  { to: '/bank/advertisements', label: 'Bank Ads & Billing', shortLabel: 'Bank Ads', icon: Megaphone, requiredRole: 'bank_manager' },
 ];
 
 const MOBILE_PRIMARY_ROUTES = ['/admin', '/operator', '/display'];

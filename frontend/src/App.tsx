@@ -6,6 +6,7 @@ import { AuthProvider } from './context/AuthContext';
 import { LanguageProvider } from './context/LanguageContext';
 import { AdminDashboardPage } from './pages/AdminDashboardPage';
 import { AdminAdsPage } from './pages/AdminAdsPage';
+import { BankAdsPage } from './pages/BankAdsPage';
 import { AdminForecastPage } from './pages/AdminForecastPage';
 import { AdminSettingsPage } from './pages/AdminSettingsPage';
 import { AdminSimulationPage } from './pages/AdminSimulationPage';
@@ -83,6 +84,14 @@ export function App() {
             element={
               <ProtectedRoute requiredRole="admin">
                 <AdminAdsPage onToast={addToast} />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/bank/advertisements"
+            element={
+              <ProtectedRoute requiredRole="bank_manager">
+                <BankAdsPage onToast={addToast} />
               </ProtectedRoute>
             }
           />

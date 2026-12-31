@@ -4,6 +4,10 @@ from sqlalchemy.orm import Session
 from .models import (
     Advertisement,
     AdvertisementEvent,
+    AdvertisingInvoice,
+    AdvertisingPayment,
+    AdvertisingPricing,
+    Bank,
     Counter,
     CounterService,
     Event,
@@ -14,13 +18,30 @@ from .models import (
 from .queue_logic import recommend_counter
 
 
+def _seed_banks_and_pricing(db: Session) -> None:
+    if db.query(Bank).count() == 0:
+        db.add_all(
+            [
+                Bank(id=1, name="Civic Central Bank", code="CCB", contact_email="ads@civicbank.example"),
+                Bank(id=2, name="Metro National Bank", code="MNB", contact_email="marketing@metrobank.example"),
+            ]
+        )
+        db.commit()
+    if db.query(AdvertisingPricing).count() == 0:
+        db.add(AdvertisingPricing(cpm_rate=100.0, cpc_rate=2.0, tax_percent=0.0))
+        db.commit()
+
+
 def _seed_advertisements(db: Session) -> None:
+    _seed_banks_and_pricing(db)
     if db.query(Advertisement).count() > 0:
         return
     today = utcnow().date()
     db.add_all(
         [
             Advertisement(
+                bank_id=1,
+                campaign_name="Civic High-Yield Savings",
                 title="Open a Savings Account and Earn More",
                 description="Explore high-yield savings options and enjoy digital banking with your bank.",
                 image_url=None,
@@ -29,10 +50,16 @@ def _seed_advertisements(db: Session) -> None:
                 start_date=today - timedelta(days=1),
                 end_date=today + timedelta(days=30),
                 status="active",
+                approval_status="approved",
+                approved_by="admin",
+                approved_at=utcnow(),
+                created_by="bank_civic",
                 target_branch=None,
                 target_service=None,
             ),
             Advertisement(
+                bank_id=1,
+                campaign_name="Civic Tax Saver FD",
                 title="Fixed Deposit Tax Saver",
                 description="Lock in your savings for a fixed term and enjoy predictable returns.",
                 image_url=None,
@@ -41,6 +68,10 @@ def _seed_advertisements(db: Session) -> None:
                 start_date=today - timedelta(days=1),
                 end_date=today + timedelta(days=30),
                 status="active",
+                approval_status="approved",
+                approved_by="admin",
+                approved_at=utcnow(),
+                created_by="bank_civic",
                 target_branch=None,
                 target_service="D",
             ),
@@ -51,6 +82,8 @@ def _seed_advertisements(db: Session) -> None:
 
 def seed_database(db: Session, with_demo_activity: bool = True, force_reset: bool = False) -> None:
     if force_reset:
+        db.query(AdvertisingPayment).delete()
+        db.query(AdvertisingInvoice).delete()
         db.query(AdvertisementEvent).delete()
         db.query(Advertisement).delete()
         db.query(Event).delete()
@@ -59,6 +92,8 @@ def seed_database(db: Session, with_demo_activity: bool = True, force_reset: boo
         db.query(Counter).delete()
         db.query(Service).delete()
         db.commit()
+
+    _seed_banks_and_pricing(db)
 
     if db.query(Service).count() > 0:
         if with_demo_activity:

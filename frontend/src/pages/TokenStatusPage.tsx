@@ -125,16 +125,6 @@ export function TokenStatusPage({
           lastAdIdsRef.current = visibleIds;
           setSponsoredAds(visible);
         }
-        for (const ad of visible) {
-          const dedupeKey = `imp:${ad.id}:${token.id}`;
-          if (firedAdImpressionsRef.current.has(dedupeKey)) continue;
-          try {
-            await api.recordAdImpression(ad.id, token.id);
-            firedAdImpressionsRef.current.add(dedupeKey);
-          } catch {
-            firedAdImpressionsRef.current.delete(dedupeKey);
-          }
-        }
       } catch {
         if (active) setSponsoredAds([]);
       }
@@ -149,6 +139,21 @@ export function TokenStatusPage({
       window.clearInterval(interval);
     };
   }, [token?.id, token?.status]);
+
+  const handleVisibleImpression = useCallback(
+    async (ad: AdvertisementCustomer) => {
+      if (!token) return;
+      const dedupeKey = `imp:${ad.id}:${token.id}`;
+      if (firedAdImpressionsRef.current.has(dedupeKey)) return;
+      firedAdImpressionsRef.current.add(dedupeKey);
+      try {
+        await api.recordAdImpression(ad.id, token.id);
+      } catch {
+        firedAdImpressionsRef.current.delete(dedupeKey);
+      }
+    },
+    [token?.id]
+  );
 
   const handleAdClick = (ad: AdvertisementCustomer) => {
     if (token) {
@@ -576,7 +581,12 @@ export function TokenStatusPage({
               <p className="text-[11px] font-medium text-[#94A3B8]">{STRINGS.ads.advertisement}</p>
             </div>
             {sponsoredAds.map((ad) => (
-              <SponsoredAdCard key={ad.id} ad={ad} onOpen={handleAdClick} />
+              <SponsoredAdCard
+                key={ad.id}
+                ad={ad}
+                onOpen={handleAdClick}
+                onVisibleImpression={(item) => void handleVisibleImpression(item)}
+              />
             ))}
           </section>
         )}
